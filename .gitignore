@@ -1,0 +1,44 @@
+# Secrets & local runtime state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_oci*
+
+# Databases & user data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+/data/
+backend/data/
+
+# Python & Node build artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+frontend/dist/
+.cache/
+
+# Archives & OS artifacts
+*.zip
+*.tar.gz
+.DS_Store
+Thumbs.db
+ALL_RESEARCH_RESULTS.txt
+research/
+Agent_Ecosystem_COMPLETE_Backup/
+
+# Android Gradle local/build outputs
+android/.gradle/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+android/build/
+android/*/build/
+android/releases/*.apk
