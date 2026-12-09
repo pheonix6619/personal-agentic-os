@@ -1,0 +1,104 @@
+{
+  "generated_at": "2026-12-13T08:20:00Z",
+  "source": "live_nim_catalog_probe",
+  "working_free_models": [
+    {
+      "model_id": "poolside/laguna-xs-2.1",
+      "display_name": "Laguna XS 2.1 (Fast Agentic Coding)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier chat & tools endpoint"
+    },
+    {
+      "model_id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "display_name": "Nemotron 3.5 Lightning 30B (Fast Text)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier text & tools endpoint"
+    },
+    {
+      "model_id": "thinkingmachines/inkling-2-mini",
+      "display_name": "Inkling 2 Mini (Multimodal)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier multimodal & tools endpoint"
+    },
+    {
+      "model_id": "nvidia/ising-calibration-1.5-31b",
+      "display_name": "Ising Calibration 31B (Chat Only)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier chat endpoint"
+    },
+    {
+      "model_id": "thinkingmachines/inkling-2-small",
+      "display_name": "Inkling 2 Small (Multimodal)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier multimodal & tools endpoint"
+    },
+    {
+      "model_id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "display_name": "Nemotron 3 Nano Omni 30B (Multimodal)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier vision & tools endpoint"
+    },
+    {
+      "model_id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "display_name": "Nemotron 3.5 Super VL 120B (Flagship Vision)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier flagship vision endpoint"
+    },
+    {
+      "model_id": "nvidia/nemotron-3-ultra-550b-a55b",
+      "display_name": "Nemotron 3 Ultra 550B (Deep Text Reasoning)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier reasoning & tools endpoint"
+    },
+    {
+      "model_id": "nvidia/riva-translate-4b-instruct-v2",
+      "display_name": "Riva Translate 4B Instruct (Chat & Translate)",
+      "status": "active",
+      "http_status": 200,
+      "latency_ms": null,
+      "note": "Verified working free-tier translation & chat endpoint"
+    }
+  ],
+  "excluded_non_free_or_error_models": [
+    {"model_id": "minimaxai/minimax-m3.1-flash", "http_status": 400, "classification": "degraded", "reason": "HTTP 400 DEGRADED function cannot be invoked on NIM free tier"},
+    {"model_id": "mistralai/mistral-large-4-1t-a52b", "http_status": 400, "classification": "degraded", "reason": "HTTP 400 DEGRADED function cannot be invoked on NIM free tier"},
+    {"model_id": "nvidia/nemotron-3.5-bolt-e4b", "http_status": 400, "classification": "degraded", "reason": "HTTP 400 DEGRADED function cannot be invoked on NIM free tier"},
+    {"model_id": "stepfun-ai/step-5-preview", "http_status": 400, "classification": "degraded", "reason": "HTTP 400 DEGRADED function cannot be invoked on NIM free tier"},
+    {"model_id": "bigcode/starcoder2-15b", "http_status": 404, "classification": "not_free_tier_chat", "reason": "HTTP 404 Not Found on live free NIM chat tier"},
+    {"model_id": "google/gemma-3-12b-it", "http_status": 404, "classification": "not_free_tier_chat", "reason": "HTTP 404 Not Found on live free NIM chat tier"},
+    {"model_id": "google/gemma-3-4b-it", "http_status": 404, "classification": "not_free_tier_chat", "reason": "HTTP 404 Not Found on live free NIM chat tier"},
+    {"model_id": "nvidia/cosmos-reason2-8b", "http_status": 404, "classification": "not_free_tier_chat", "reason": "HTTP 404 Not Found on live free NIM chat tier"},
+    {"model_id": "nvidia/nvclip", "http_status": 404, "classification": "not_free_tier_chat", "reason": "HTTP 404 Non-chat CLIP model / not free chat tier"},
+    {"model_id": "perplexity-ai/pplx-decider-v1.3", "http_status": 404, "classification": "not_free_tier_chat", "reason": "HTTP 404 Not Found on live free NIM chat tier"},
+    {"model_id": "fastino/gliner2-pii", "http_status": 422, "classification": "specialized_non_chat", "reason": "HTTP 422 PII extraction schema only (not chat/completions)"},
+    {"model_id": "nvidia/ai-synthetic-video-detector", "http_status": 500, "classification": "specialized_non_chat", "reason": "HTTP 500 Video classifier endpoint (not chat/completions)"},
+    {"model_id": "moonshotai/kimi-k3.1-pro", "http_status": null, "classification": "timeout", "reason": "Request timed out on free endpoint probe"},
+    {"model_id": "z-ai/glm-5.3-flash", "http_status": null, "classification": "timeout", "reason": "Request errored/timed out on free endpoint probe"},
+    {"model_id": "nvidia/embed-qa-4", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Embedding/retrieval endpoint (not chat completion)"},
+    {"model_id": "nvidia/llama-3.1-nemoguard-8b-topic-control", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Safety guardrail model (not general chat)"},
+    {"model_id": "nvidia/llama-3.1-nemotron-safety-guard-8b-v3", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Safety guardrail model (not general chat)"},
+    {"model_id": "nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Embedding/retrieval endpoint (not chat completion)"},
+    {"model_id": "nvidia/llama-3.2-nv-embedqa-1b-v1", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Embedding/retrieval endpoint (not chat completion)"},
+    {"model_id": "nvidia/nemotron-3.5-content-safety", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Safety guardrail model (not general chat)"},
+    {"model_id": "nvidia/nemotron-3.5-embed-1b", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Embedding endpoint (not chat completion)"},
+    {"model_id": "nvidia/nemotron-3.5-embed-8b", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Embedding endpoint (not chat completion)"},
+    {"model_id": "nvidia/nv-embedqa-mistral-7b-v2", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Embedding endpoint (not chat completion)"},
+    {"model_id": "snowflake/arctic-embed-l", "http_status": null, "classification": "embedding_or_guardrail", "reason": "Embedding endpoint (not chat completion)"}
+  ]
+}
