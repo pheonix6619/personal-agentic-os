@@ -1,0 +1,20 @@
+[Unit]
+Description=Personal Agentic OS (FastAPI Single Worker)
+After=network.target
+
+[Service]
+Type=simple
+User=agenticos
+Group=agenticos
+WorkingDirectory=/opt/agentic-os/backend
+EnvironmentFile=/opt/agentic-os/.env
+ExecStart=/opt/agentic-os/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --loop uvloop
+Restart=always
+RestartSec=3
+MemoryHigh=380M
+MemoryMax=480M
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

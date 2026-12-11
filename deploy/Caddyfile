@@ -1,0 +1,18 @@
+# Self-hosted Caddy reverse proxy for Personal Agentic OS
+# Replace `:80` with `your-domain.example` for automatic HTTPS.
+:80 {
+	encode gzip zstd
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000 {
+			flush_interval -1
+		}
+	}
+	handle /health {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		root * /opt/agentic-os/frontend-dist
+		try_files {path} /index.html
+		file_server
+	}
+}

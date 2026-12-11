@@ -1,0 +1,17 @@
+{
+  "name": "Personal Agentic OS",
+  "short_name": "AgenticOS",
+  "description": "Self-hosted multimodal AI execution harness",
+  "theme_color": "#0f1115",
+  "background_color": "#0f1115",
+  "display": "standalone",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
