@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Personal Agentic OS</string>
+    <string name="app_subtitle">Private fast-routed AI workspace and agent harness</string>
+
+    <!-- Auth -->
+    <string name="tab_sign_in">Sign In</string>
+    <string name="tab_sign_up">Sign Up</string>
+    <string name="tab_reset">Reset</string>
+    <string name="label_server_url">Server URL</string>
+    <string name="label_username">Username</string>
+    <string name="label_password">Password</string>
+    <string name="label_recovery_code">Recovery code</string>
+    <string name="label_new_password">New password (10+ chars)</string>
+    <string name="action_check">Check</string>
+    <string name="action_create_account">Create Account</string>
+    <string name="action_reset_password">Reset Password</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_checking">Checking…</string>
+    <string name="status_offline">Unavailable</string>
+    <string name="auth_local_note">Session cookie and CSRF token encrypted via Android Keystore.</string>
+    <string name="show_server_settings">Server connection</string>
+
+    <!-- Workspace & Composer -->
+    <string name="cd_open_drawer">Open navigation drawer</string>
+    <string name="cd_memory_sheet">Open persistent memory</string>
+    <string name="cd_files_sheet">Open files and deliverables</string>
+    <string name="cd_camera">Capture photo</string>
+    <string name="cd_gallery">Attach image</string>
+    <string name="cd_send">Send message</string>
+    <string name="cd_stop">Stop streaming</string>
+    <string name="mode_agent">Agent</string>
+    <string name="mode_chat">Chat</string>
+    <string name="auto_fastest">Auto Fastest</string>
+    <string name="composer_hint">Ask anything…</string>
+    <string name="empty_workspace_title">Ready when you are</string>
+    <string name="empty_workspace_body">Ask in Chat mode for fast answers, or switch to Agent for web research, Python sandbox, Git, and files.</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_resend">Resend</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_copied">Copied</string>
+    <string name="action_download">Save</string>
+    <string name="action_open">Open</string>
+    <string name="action_share">Share</string>
+    <string name="action_remove">Remove</string>
+    <string name="label_thought_process">Thought process</string>
+    <string name="label_sources">Sources</string>
+    <string name="label_recalled_memory">Recalled memory</string>
+    <string name="label_quiz_attached">Quiz answer</string>
+
+    <!-- Drawer & Modules -->
+    <string name="action_new_chat">New Chat</string>
+    <string name="hint_search_chats">Search conversations…</string>
+    <string name="label_modules">Modules</string>
+    <string name="module_workspace_files">Workspace Files</string>
+    <string name="module_git_inspector">Git Inspector</string>
+    <string name="module_mcp_plugins">MCP &amp; Plugins</string>
+    <string name="module_scheduled_tasks">Scheduled Tasks</string>
+    <string name="module_planned_note">Planned upgrade</string>
+    <string name="cd_settings">Open settings and extensions</string>
+    <string name="cd_profile">Open user profile</string>
+
+    <!-- Model Router -->
+    <string name="title_model_router">Model Router</string>
+    <string name="action_ping_next">Ping Next</string>
+    <string name="auto_fastest_desc">Routes to lowest-TTFT active free endpoint</string>
+    <string name="cap_vision">Vision</string>
+    <string name="cap_tools">Tools</string>
+    <string name="circuit_closed">Closed</string>
+    <string name="circuit_cooldown">Cooldown</string>
+    <string name="circuit_open">Open</string>
+    <string name="vision_warning">Pending images require a Vision-capable model.</string>
+
+    <!-- Memory -->
+    <string name="title_memory">Persistent Memory</string>
+    <string name="hint_search_memory">Search memories (FTS5)…</string>
+    <string name="hint_mem_key">Key</string>
+    <string name="hint_mem_value">Value</string>
+    <string name="label_pin">Pin</string>
+    <string name="action_save">Save</string>
+    <string name="empty_memory">No memories saved yet.</string>
+
+    <!-- Files & HITL Approval -->
+    <string name="title_files">Files &amp; Deliverables</string>
+    <string name="filter_all_files">All Files</string>
+    <string name="filter_deliverables">Deliverables</string>
+    <string name="filter_workspace">Workspace</string>
+    <string name="empty_files">No generated files or workspace outputs yet.</string>
+    <string name="title_approval">Approval required: Tier 3 tool</string>
+    <string name="subtitle_approval">Single-use HMAC token verified. Runs inside isolated user workspace.</string>
+    <string name="action_deny">Deny</string>
+    <string name="action_approve_run">Approve &amp; Run</string>
+
+    <!-- Visualizer -->
+    <string name="tab_preview">Preview</string>
+    <string name="tab_code">Code</string>
+    <string name="action_restart">Restart</string>
+    <string name="label_console">Console</string>
+    <string name="cd_fullscreen">Fullscreen visualizer</string>
+    <string name="cd_exit_fullscreen">Exit fullscreen</string>
+    <string name="sandbox_loading">Initializing sandbox…</string>
+
+    <!-- Profile & Settings -->
+    <string name="title_profile">User Profile &amp; Security</string>
+    <string name="section_credentials">Credentials</string>
+    <string name="label_current_password">Current password</string>
+    <string name="label_new_username">New username (optional)</string>
+    <string name="action_save_credentials">Save Credentials</string>
+    <string name="section_recovery">Recovery Code</string>
+    <string name="action_regenerate_code">Regenerate Code</string>
+    <string name="action_switch_account">Switch Account</string>
+    <string name="action_sign_out">Sign Out</string>
+
+    <string name="title_settings">Settings &amp; Extensions</string>
+    <string name="section_server_health">Server &amp; Health</string>
+    <string name="action_test">Test</string>
+    <string name="section_appearance">Appearance</string>
+    <string name="label_theme_mode">Theme</string>
+    <string name="label_dynamic_color">Use device colors</string>
+    <string name="label_accent_color">Accent color</string>
+    <string name="label_haptics">Tactile haptics</string>
+    <string name="label_reduced_motion">Reduced motion</string>
+    <string name="section_customizations">Customizations</string>
+    <string name="label_system_prompt">Global system prompt</string>
+    <string name="label_default_mode">Default composer mode</string>
+    <string name="label_quiz_schema">Interactive quiz schema</string>
+    <string name="section_mcp_servers">MCP Servers</string>
+    <string name="action_attach_mcp">Attach MCP</string>
+    <string name="section_plugins">Plugins &amp; Tools</string>
+    <string name="action_save_extensions">Save Extensions</string>
+</resources>
