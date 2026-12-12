@@ -1,0 +1,117 @@
+package com.agenticos.app.ui.screens.settings
+
+import com.agenticos.app.BuildConfig
+import com.agenticos.app.domain.model.AccentPreset
+import com.agenticos.app.domain.model.AppPreferences
+import com.agenticos.app.domain.model.AssistantPersonality
+import com.agenticos.app.domain.model.LocalPersonalityConfig
+import com.agenticos.app.domain.model.McpServerConfig
+import com.agenticos.app.domain.model.OtaReleaseInfo
+import com.agenticos.app.domain.model.PluginConfig
+import com.agenticos.app.domain.model.ResponseStylePreferences
+import com.agenticos.app.domain.model.ThemeMode
+import com.agenticos.app.domain.model.UserProfile
+import com.agenticos.app.ui.components.DestructiveConfirmationRequest
+
+data class PersonalityEditorState(
+    val editingId: String? = null,
+    val name: String = "",
+    val description: String = "",
+    val instructions: String = "",
+    val showPreview: Boolean = false,
+)
+
+data class SettingsUiState(
+    val preferences: AppPreferences = AppPreferences(
+        serverUrl = BuildConfig.DEFAULT_SERVER_URL,
+        themeMode = ThemeMode.DARK,
+        accentPreset = AccentPreset.SAGE_EMERALD,
+        useDynamicColor = false,
+        hapticsEnabled = true,
+        reducedMotionOverride = false,
+    ),
+    val personalityConfig: LocalPersonalityConfig = LocalPersonalityConfig(),
+    val personalityEditor: PersonalityEditorState? = null,
+    val showPromptPreviewDialog: Boolean = false,
+    val showImportExportDialog: Boolean = false,
+    val importExportDraft: String = "",
+    val pendingConfirmation: DestructiveConfirmationRequest? = null,
+    val serverUrlDraft: String = BuildConfig.DEFAULT_SERVER_URL,
+    val healthSummary: String = "",
+    val healthHealthy: Boolean? = null,
+    val isTestingHealth: Boolean = false,
+    val systemPrompt: String = "",
+    val defaultMode: String = "agent",
+    val quizEnabled: Boolean = true,
+    val mcpServers: List<McpServerConfig> = emptyList(),
+    val plugins: List<PluginConfig> = emptyList(),
+    val isLoadingExtensions: Boolean = true,
+    val isSavingExtensions: Boolean = false,
+    val isExportingDiagnostics: Boolean = false,
+    val diagnosticReportPreview: String? = null,
+    val otaRelease: OtaReleaseInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val currentUser: UserProfile? = null,
+    val apiKeyDraft: String = "",
+    val isSavingApiKey: Boolean = false,
+    val showTutorialDialog: Boolean = false,
+    val showAttachMcpDialog: Boolean = false,
+    val showAddPluginDialog: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+)
+
+sealed interface SettingsUiEvent {
+    data class ServerUrlChanged(val value: String) : SettingsUiEvent
+    data object TestServerHealth : SettingsUiEvent
+    data class SelectThemeMode(val mode: ThemeMode) : SettingsUiEvent
+    data class ToggleDynamicColor(val enabled: Boolean) : SettingsUiEvent
+    data class SelectAccent(val preset: AccentPreset) : SettingsUiEvent
+    data class ToggleHaptics(val enabled: Boolean) : SettingsUiEvent
+    data class ToggleReducedMotion(val enabled: Boolean) : SettingsUiEvent
+
+    // On-device Personality & System Behavior
+    data class SelectPersonality(val id: String) : SettingsUiEvent
+    data class SetDefaultPersonality(val id: String) : SettingsUiEvent
+    data class OpenPersonalityEditor(val existing: AssistantPersonality? = null) : SettingsUiEvent
+    data class UpdatePersonalityEditor(val editor: PersonalityEditorState) : SettingsUiEvent
+    data object SavePersonalityEditor : SettingsUiEvent
+    data object ClosePersonalityEditor : SettingsUiEvent
+    data class DuplicatePersonality(val id: String) : SettingsUiEvent
+    data class RequestDeletePersonality(val personality: AssistantPersonality) : SettingsUiEvent
+    data class UpdateStylePrefs(val prefs: ResponseStylePreferences) : SettingsUiEvent
+    data object RequestResetStylePrefs : SettingsUiEvent
+    data class TogglePromptPreview(val show: Boolean) : SettingsUiEvent
+    data class OpenImportExportDialog(val show: Boolean) : SettingsUiEvent
+    data class ImportExportDraftChanged(val value: String) : SettingsUiEvent
+    data object ImportPersonalityJson : SettingsUiEvent
+
+    // Server extensions & confirmations
+    data class SystemPromptChanged(val value: String) : SettingsUiEvent
+    data class DefaultModeChanged(val mode: String) : SettingsUiEvent
+    data class ToggleQuizSchema(val enabled: Boolean) : SettingsUiEvent
+    data class ToggleMcpServer(val id: String, val enabled: Boolean) : SettingsUiEvent
+    data class RequestRemoveMcpServer(val mcp: McpServerConfig) : SettingsUiEvent
+    data class ShowAttachMcpDialog(val show: Boolean) : SettingsUiEvent
+    data class AttachMcpServer(val name: String, val url: String, val transport: String) : SettingsUiEvent
+    data class TogglePlugin(val id: String, val enabled: Boolean) : SettingsUiEvent
+    data class ShowAddPluginDialog(val show: Boolean) : SettingsUiEvent
+    data class AddPlugin(val name: String) : SettingsUiEvent
+    data object SaveExtensions : SettingsUiEvent
+    data object ExportDiagnostics : SettingsUiEvent
+    data object DismissDiagnosticsPreview : SettingsUiEvent
+    data object CheckAppUpdate : SettingsUiEvent
+    data object InstallAppUpdate : SettingsUiEvent
+    data class ApiKeyDraftChanged(val value: String) : SettingsUiEvent
+    data class SaveApiKey(val rawKey: String? = null) : SettingsUiEvent
+    data object RequestRemoveApiKey : SettingsUiEvent
+    data class ShowTutorial(val show: Boolean) : SettingsUiEvent
+    data object DismissConfirmation : SettingsUiEvent
+    data object NavigateBack : SettingsUiEvent
+}
+
+sealed interface SettingsUiEffect {
+    data object NavigateBack : SettingsUiEffect
+    data class InstallApkFile(val apkFile: java.io.File) : SettingsUiEffect
+}
