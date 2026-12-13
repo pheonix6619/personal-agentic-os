@@ -79,15 +79,27 @@ fun KernelMarkIcon(
             cornerRadius = androidx.compose.ui.geometry.CornerRadius(this.size.minDimension * 0.22f),
             style = Stroke(width = stroke),
         )
-        val cx = this.size.width * 0.34f
-        val cy = this.size.height * 0.5f
+        val cx = this.size.width * 0.27f
+        val eyeY = this.size.height * 0.46f
         val step = this.size.minDimension * 0.14f
-        drawLine(signalColor, Offset(cx, cy - step), Offset(cx + step, cy), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(signalColor, Offset(cx + step, cy), Offset(cx, cy + step), strokeWidth = stroke, cap = StrokeCap.Round)
+        drawLine(
+            signalColor,
+            Offset(cx, eyeY - step * 0.85f),
+            Offset(cx + step * 1.05f, eyeY),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            signalColor,
+            Offset(cx + step * 1.05f, eyeY),
+            Offset(cx, eyeY + step * 0.85f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
         drawLine(
             frameColor,
-            Offset(cx + step * 1.4f, cy + step),
-            Offset(cx + step * 2.5f, cy + step),
+            Offset(cx + step * 2.1f, eyeY),
+            Offset(cx + step * 3.25f, eyeY),
             strokeWidth = stroke,
             cap = StrokeCap.Round,
         )

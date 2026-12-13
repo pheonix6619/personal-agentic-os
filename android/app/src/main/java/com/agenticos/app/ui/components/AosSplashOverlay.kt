@@ -87,14 +87,17 @@ fun AosSplashOverlay(
                         cornerRadius = CornerRadius(size.minDimension * 0.22f),
                         style = Stroke(width = stroke),
                     )
-                    val cx = size.width * 0.34f
-                    val cy = size.height * 0.5f
+                    val cx = size.width * 0.27f
+                    val eyeY = size.height * 0.46f
                     val step = size.minDimension * 0.14f
                     val chevronP = (progress * 1.25f).coerceIn(0f, 1f)
                     drawLine(
                         color = signalColor,
-                        start = Offset(cx, cy - step),
-                        end = Offset(cx + step * chevronP, cy - step + step * chevronP),
+                        start = Offset(cx, eyeY - step * 0.85f),
+                        end = Offset(
+                            cx + step * 1.05f * chevronP,
+                            (eyeY - step * 0.85f) + step * 0.85f * chevronP,
+                        ),
                         strokeWidth = stroke,
                         cap = StrokeCap.Round,
                     )
@@ -102,8 +105,11 @@ fun AosSplashOverlay(
                         val legP = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
                         drawLine(
                             color = signalColor,
-                            start = Offset(cx + step, cy),
-                            end = Offset(cx + step - step * legP, cy + step * legP),
+                            start = Offset(cx + step * 1.05f, eyeY),
+                            end = Offset(
+                                cx + step * 1.05f * (1f - legP),
+                                eyeY + step * 0.85f * legP,
+                            ),
                             strokeWidth = stroke,
                             cap = StrokeCap.Round,
                         )
@@ -112,8 +118,8 @@ fun AosSplashOverlay(
                         val barP = ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f)
                         drawLine(
                             color = frameColor,
-                            start = Offset(cx + step * 1.4f, cy + step),
-                            end = Offset(cx + step * (1.4f + 1.1f * barP), cy + step),
+                            start = Offset(cx + step * 2.1f, eyeY),
+                            end = Offset(cx + step * (2.1f + 1.15f * barP), eyeY),
                             strokeWidth = stroke,
                             cap = StrokeCap.Round,
                         )
