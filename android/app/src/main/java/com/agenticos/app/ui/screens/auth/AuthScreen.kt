@@ -50,6 +50,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,6 +97,7 @@ fun AuthScreen(
 ) {
     val semantic = LocalAtelierColors.current
     val clipboard = LocalClipboardManager.current
+    var serverUrlVisible by remember { mutableStateOf(false) }
 
     if (!state.generatedRecoveryCode.isNullOrBlank()) {
         AlertDialog(
@@ -251,8 +255,8 @@ fun AuthScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = state.serverUrl,
-                                style = MonoTelemetryStyle,
+                                text = "Server status",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -282,12 +286,21 @@ fun AuthScreen(
                                 label = { Text(stringResource(R.string.label_server_url)) },
                                 textStyle = MonoTelemetryStyle,
                                 singleLine = true,
+                                visualTransformation = if (serverUrlVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
-                                    TextButton(
-                                        onClick = { onEvent(AuthUiEvent.CheckServerConnection) },
-                                        enabled = state.connectionState != ConnectionProbeState.CHECKING,
-                                    ) {
-                                        Text(stringResource(R.string.action_check))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { serverUrlVisible = !serverUrlVisible }) {
+                                            Icon(
+                                                imageVector = if (serverUrlVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = if (serverUrlVisible) "Hide server URL" else "Show server URL",
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { onEvent(AuthUiEvent.CheckServerConnection) },
+                                            enabled = state.connectionState != ConnectionProbeState.CHECKING,
+                                        ) {
+                                            Text(stringResource(R.string.action_check))
+                                        }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),

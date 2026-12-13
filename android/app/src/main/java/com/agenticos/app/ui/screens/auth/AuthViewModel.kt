@@ -125,10 +125,15 @@ class AuthViewModel @Inject constructor(
         } catch (ce: CancellationException) {
             throw ce
         } catch (err: Exception) {
+            val safeError = if (err is java.io.IOException) {
+                "Server unreachable — check network or server settings"
+            } else {
+                err.message ?: "Connection failed"
+            }
             _state.update {
                 it.copy(
                     connectionState = ConnectionProbeState.UNAVAILABLE,
-                    connectionDetail = err.message ?: "Connection failed",
+                    connectionDetail = safeError,
                 )
             }
         }
