@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Personal Agentic OS · Apple Design System Mockup (v1.3.6)</title>
+  <style>
+    :root {
+      --bg-oled: #000000;
+      --bg-elevated: #1C1C1E;
+      --bg-elevated-2: #2C2C2E;
+      --bg-input-well: #111113;
+      --border-hairline: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text-primary: #F5F5F7;
+      --text-secondary: #98989D;
+      --apple-blue: #0A84FF;
+      --chat-green-bg: #15803D;
+      --chat-green-border: #34D399;
+      --agent-red-bg: #C62828;
+      --agent-red-border: #FF6961;
+      --active-accent: #34D399;
+      --thinking-tone: #38BDF8;
+      --heading-tone: #A7F3D0;
+      --surface-tint: rgba(52, 211, 153, 0.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0B0B0D;
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+      padding: 28px 18px 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+    }
+    header {
+      text-align: center;
+      max-width: 900px;
+    }
+    header h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+    header p { margin-top: 6px; font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
+    .screens {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 24px;
+      max-width: 1240px;
+    }
+    .phone-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .screen-label {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+    }
+    .phone {
+      width: 360px;
+      height: 760px;
+      background: var(--bg-oled);
+      border-radius: 40px;
+      border: 2px solid #2A2A2E;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .statusbar {
+      height: 36px;
+      padding: 10px 22px 0;
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    /* Floating Apple Top Pill Chrome */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      gap: 8px;
+    }
+    .glass-circle {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-primary);
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+    .glass-pill {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .dot-green { width: 7px; height: 7px; border-radius: 50%; background: #30D158; }
+    .dot-sky { width: 7px; height: 7px; border-radius: 50%; background: var(--thinking-tone); }
+    .muted-ms { color: var(--text-secondary); font-size: 11px; font-family: ui-monospace, monospace; }
+    .subrow {
+      padding: 2px 16px 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .persona-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-hairline);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+    .persona-pill.active {
+      border-color: var(--active-accent);
+      background: var(--surface-tint);
+    }
+    .p-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .chat-body {
+      flex: 1;
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow: hidden;
+    }
+    .user-bubble {
+      align-self: flex-end;
+      background: var(--bg-elevated-2);
+      border: 1px solid var(--border-hairline);
+      color: var(--text-primary);
+      padding: 11px 16px;
+      border-radius: 20px;
+      font-size: 15px;
+      max-width: 78%;
+    }
+    .assistant-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .thought-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--thinking-tone);
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+    }
+    .md-heading {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+    .ui-section-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--heading-tone);
+    }
+    .assistant-text {
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--text-primary);
+    }
+    .meta-row {
+      display: flex;
+      gap: 14px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-family: ui-monospace, monospace;
+    }
+    .loading-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-hairline);
+      border-radius: 16px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .spinner-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .spinner {
+      width: 14px; height: 14px;
+      border: 2px solid rgba(48, 209, 88, 0.25);
+      border-top-color: #30D158;
+      border-radius: 50%;
+    }
+    .skel { height: 10px; border-radius: 6px; background: var(--bg-elevated-2); }
+    .skel.short { width: 68%; }
+
+    /* Elevated Apple Composer Capsule */
+    .composer-dock {
+      margin: 8px 12px 16px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 26px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+    .input-well {
+      background: var(--bg-input-well);
+      border: 1px solid var(--border-hairline);
+      border-radius: 16px;
+      padding: 11px 14px;
+      font-size: 15px;
+      color: var(--text-secondary);
+    }
+    .composer-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .left-tools { display: flex; align-items: center; gap: 6px; }
+    .mode-chat {
+      background: color-mix(in srgb, var(--active-accent) 42%, #09090B);
+      border: 1px solid var(--active-accent);
+      color: #fff;
+      border-radius: 999px;
+      padding: 7px 13px;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .mode-agent {
+      background: var(--agent-pill-bg, #C62828);
+      border: 1px solid var(--agent-pill-border, #FF6961);
+      color: #fff;
+      border-radius: 999px;
+      padding: 7px 13px;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .tool-icon {
+      width: 36px; height: 36px;
+      border-radius: 999px;
+      background: var(--bg-elevated-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      color: var(--text-primary);
+    }
+    .send-btn {
+      width: 38px; height: 38px;
+      border-radius: 999px;
+      background: var(--text-primary);
+      color: #000;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 16px;
+    }
+
+    /* Sidebar Mockup */
+    .drawer-head {
+      padding: 14px 18px 10px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .drawer-brand { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .drawer-list {
+      padding: 6px 16px;
+      display: flex; flex-direction: column; gap: 2px;
+      flex: 1;
+    }
+    .drawer-row {
+      padding: 11px 10px;
+      border-radius: 12px;
+      display: flex; align-items: center; gap: 12px;
+      font-size: 15px;
+      font-weight: 500;
+    }
+    .drawer-row.active { background: var(--bg-elevated); }
+    .divider { height: 1px; background: var(--border-hairline); margin: 10px 10px; }
+    .chat-item {
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 14px;
+      color: var(--text-primary);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .chat-item.selected { background: var(--bg-elevated); font-weight: 600; }
+    .drawer-footer {
+      padding: 12px 16px 20px;
+      border-top: 1px solid var(--border-hairline);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .new-chat-pill {
+      background: var(--active-accent, #0A84FF);
+      color: #09090B;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex; align-items: center; gap: 7px;
+    }
+    .avatar-circle {
+      width: 38px; height: 38px; border-radius: 999px;
+      background: #EAB308; color: #000;
+      font-weight: 700; font-size: 13px;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    /* Apple Inset Grouped Settings Mockup */
+    .settings-scroll {
+      flex: 1;
+      padding: 8px 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow: hidden;
+    }
+    .inset-group {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-hairline);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+    .group-row {
+      padding: 13px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .group-row:last-child { border-bottom: none; }
+    .row-left { display: flex; align-items: center; gap: 12px; }
+    .row-title { font-size: 14px; font-weight: 500; }
+    .row-sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+    .chev { color: var(--text-secondary); font-size: 15px; }
+    .splash-badge {
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      color: #34D399;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Buddy · Apple HIG + ChatGPT HTML Preview</h1>
+    <p>Pure OLED canvas (#000000), floating circular chrome (#1C1C1E + hairline rim), visible &gt;- Buddy mark on both Chat &amp; Sidebar, distinct composer (#1C1C1E + #111113 input well), dynamic Chat / Agent toggle, monochrome SVG icons, and white chat responses.</p>
+  </header>
+
+  <div class="persona-bar" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;max-width:940px;">
+    <button class="persona-pill" onclick="toggleTheme(this)" id="theme-toggle-btn">Theme: Dark</button>
+    <button class="persona-pill active" onclick="setPalette('#34D399','#38BDF8','#A7F3D0','rgba(52,211,153,0.12)','Friendly',this)"><span class="p-dot" style="background:#34D399"></span>Friendly</button>
+    <button class="persona-pill" onclick="setPalette('#3B82F6','#22D3EE','#BFDBFE','rgba(59,130,246,0.12)','Professional',this)"><span class="p-dot" style="background:#3B82F6"></span>Professional</button>
+    <button class="persona-pill" onclick="setPalette('#06B6D4','#818CF8','#A5F3FC','rgba(6,182,212,0.12)','Concise',this)"><span class="p-dot" style="background:#06B6D4"></span>Concise</button>
+    <button class="persona-pill" onclick="setPalette('#F59E0B','#FB7185','#FDE68A','rgba(245,158,11,0.12)','Teacher',this)"><span class="p-dot" style="background:#F59E0B"></span>Teacher</button>
+    <button class="persona-pill" onclick="setPalette('#818CF8','#34D399','#C7D2FE','rgba(129,140,248,0.12)','Technical',this)"><span class="p-dot" style="background:#818CF8"></span>Technical</button>
+    <button class="persona-pill" onclick="setPalette('#F43F5E','#F59E0B','#FECDD3','rgba(244,63,94,0.12)','Creative',this)"><span class="p-dot" style="background:#F43F5E"></span>Creative</button>
+    <button class="persona-pill" onclick="setPalette('#A855F7','#38BDF8','#E9D5FF','rgba(168,85,247,0.12)','Critical',this)"><span class="p-dot" style="background:#A855F7"></span>Critical</button>
+    <button class="persona-pill" onclick="setPalette('#14B8A6','#60A5FA','#99F6E4','rgba(20,184,166,0.12)','Custom',this)"><span class="p-dot" style="background:#14B8A6"></span>Custom</button>
+  </div>
+
+  <div class="screens">
+    <!-- Screen 1: Chat Workspace -->
+    <div class="phone-wrap">
+      <div class="screen-label">1 · Chat Workspace (Green Chat Pill)</div>
+      <div class="phone">
+        <div class="statusbar"><span>9:10</span><span>5G · 65%</span></div>
+        <div class="topbar">
+          <div title="Open Sidebar · Buddy (or swipe from left)" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;border-radius:10px;background:var(--logo-bg,transparent);border:none;font-family:ui-monospace,monospace;font-weight:800;font-size:20px;letter-spacing:-1px;flex-shrink:0;cursor:pointer;">
+            <span style="color:var(--active-accent,#34D399)">&gt;</span><span style="color:#FFFFFF">-</span>
+          </div>
+          <div class="glass-pill" style="flex:1;justify-content:center;min-width:0;max-width:195px;">
+            <span class="dot-green" style="background:var(--active-accent,#34D399);flex-shrink:0;"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis;">Nemotron 3.5</span>
+            <span class="muted-ms" style="flex-shrink:0;">272ms</span>
+            <svg style="flex-shrink:0;" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </div>
+          <div style="display:flex;gap:8px;flex-shrink:0;">
+            <div class="glass-circle" aria-label="Memory">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg>
+            </div>
+            <div class="glass-circle" aria-label="Files">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            </div>
+          </div>
+        </div>
+        <div class="subrow">
+          <div class="persona-pill" style="flex-shrink:0;"><span class="accent-dot" style="width:7px;height:7px;border-radius:50%;background:var(--active-accent,#34D399);display:inline-block;"></span> <span id="active-persona-label">Friendly</span> ▾</div>
+        </div>
+        <div class="chat-body">
+          <div class="user-bubble">explain black holes visually</div>
+          <div class="assistant-block">
+            <div class="thought-pill"><span class="dot-sky"></span> Thought process ▾</div>
+            <div class="md-heading">Event Horizon Mechanics</div>
+            <div class="assistant-text">A black hole bends spacetime until light cannot escape past the event horizon.</div>
+            <div class="meta-row"><span>nemotron-3.5 · 2.1s</span><span>Copy</span></div>
+          </div>
+          <div class="user-bubble">think of dreams</div>
+          <div class="assistant-block">
+            <div class="thought-pill"><div class="spinner" style="border-top-color:var(--thinking-tone);border-color:rgba(255,255,255,0.16);"></div> Thinking… ^</div>
+            <div class="loading-card" style="border-color:var(--surface-tint);">
+              <div class="spinner-row"><div class="spinner" style="border-top-color:var(--active-accent);"></div><span>Thinking through response…</span></div>
+              <div class="skel"></div>
+              <div class="skel short"></div>
+            </div>
+          </div>
+        </div>
+        <div class="composer-dock">
+          <div class="input-well">Ask anything…</div>
+          <div class="composer-actions">
+            <div class="left-tools">
+              <button type="button" id="composer-mode-btn" class="mode-chat" onclick="toggleMode(this)"><span id="composer-mode-dot" style="width:7px;height:7px;border-radius:50%;background:var(--heading-tone,#A7F3D0);"></span><span id="composer-mode-label">Chat</span></button>
+              <div class="tool-icon" aria-label="Camera">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </div>
+              <div class="tool-icon" aria-label="Photos">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              </div>
+              <div class="tool-icon" aria-label="Attach PDF">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </div>
+            </div>
+            <div class="send-btn" aria-label="Send">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 2: Navigation Sidebar -->
+    <div class="phone-wrap">
+      <div class="screen-label">2 · Apple Drawer + Zero Keyboard Jump</div>
+      <div class="phone">
+        <div class="statusbar"><span>9:10</span><span>5G · 65%</span></div>
+        <div class="drawer-head">
+          <div class="drawer-brand" style="display:flex;align-items:center;gap:10px;">
+            <span style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:8px;background:var(--logo-bg,transparent);border:none;font-family:ui-monospace,monospace;font-weight:800;font-size:19px;letter-spacing:-1px;">
+              <span style="color:var(--active-accent,#34D399)">&gt;</span><span style="color:#FFFFFF">-</span>
+            </span>
+            <span>Buddy</span>
+          </div>
+          <div class="glass-circle" aria-label="Search">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </div>
+        </div>
+        <div class="drawer-list">
+          <div class="drawer-row"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Workspace Files</span></div>
+          <div class="drawer-row"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/></svg><span>Persistent Memory</span></div>
+          <div class="drawer-row"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span>Customize Persona</span></div>
+          <div class="drawer-row"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></div>
+          <div class="drawer-row"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span>Guide &amp; Tutorial</span></div>
+          <div class="divider"></div>
+          <div class="chat-item selected">House Robbery Visual Approach</div>
+          <div class="chat-item">Pie Plot Matplotlib SVG</div>
+          <div class="chat-item">Quarterly Report PDF Digest</div>
+          <div class="chat-item">Physics Motion Animation</div>
+          <div class="chat-item">Server Setup Checklist</div>
+        </div>
+        <div class="drawer-footer">
+          <div class="new-chat-pill">✎ New Chat</div>
+          <div class="avatar-circle">NK</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Screen 3: Apple Inset-Grouped Settings -->
+    <div class="phone-wrap">
+      <div class="screen-label">3 · Apple Inset-Grouped Settings</div>
+      <div class="phone">
+        <div class="statusbar"><span>9:10</span><span>5G · 65%</span></div>
+        <div class="topbar">
+          <div class="glass-circle" aria-label="Back">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </div>
+          <div style="font-size:17px;font-weight:600;">Settings</div>
+          <div class="glass-circle" aria-label="Info">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          </div>
+        </div>
+        <div class="settings-scroll">
+          <div class="inset-group">
+            <div class="group-row">
+              <div class="row-left"><div class="avatar-circle" style="width:28px;height:28px;font-size:11px;">NK</div><div><div class="ui-section-title">Account</div><div class="row-sub">Admin · 180d session active</div></div></div>
+              <span class="chev">›</span>
+            </div>
+            <div class="group-row">
+              <div class="row-left"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#98989D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg><div class="row-title">NVIDIA NIM Key &amp; Recovery</div></div>
+              <span class="chev">›</span>
+            </div>
+          </div>
+
+          <div class="inset-group">
+            <div class="group-row">
+              <div class="row-left"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#98989D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg><div class="row-title">Model Router</div></div>
+              <span class="chev">›</span>
+            </div>
+            <div class="group-row">
+              <div class="row-left"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#98989D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><div class="row-title">Storage &amp; .md Digests</div></div>
+              <span class="chev">›</span>
+            </div>
+            <div class="group-row">
+              <div class="row-left"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#98989D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg><div class="row-title">MCP Servers &amp; Plugins</div></div>
+              <span class="chev">›</span>
+            </div>
+            <div class="group-row">
+              <div class="row-left"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#98989D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><div class="row-title">Behavior &amp; Prompts</div></div>
+              <span class="chev">›</span>
+            </div>
+            <div class="group-row">
+              <div class="row-left"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#98989D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><div class="row-title">Server &amp; OTA Updates</div></div>
+              <span class="chev">›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    let isLight = false;
+    function toggleTheme(btn) {
+      isLight = !isLight;
+      const r = document.documentElement.style;
+      if (isLight) {
+        r.setProperty('--bg-oled', '#F2F2F7');
+        r.setProperty('--bg-elevated', '#FFFFFF');
+        r.setProperty('--bg-elevated-2', '#E5E5EA');
+        r.setProperty('--bg-input-well', '#F2F2F7');
+        r.setProperty('--border-hairline', 'rgba(0,0,0,0.10)');
+        r.setProperty('--border-strong', 'rgba(0,0,0,0.16)');
+        r.setProperty('--text-primary', '#1C1C1E');
+        r.setProperty('--text-secondary', '#636366');
+        r.setProperty('--logo-bg', '#1C1C1E');
+        btn.textContent = 'Theme: Light';
+      } else {
+        r.setProperty('--bg-oled', '#000000');
+        r.setProperty('--bg-elevated', '#1C1C1E');
+        r.setProperty('--bg-elevated-2', '#2C2C2E');
+        r.setProperty('--bg-input-well', '#111113');
+        r.setProperty('--border-hairline', 'rgba(255,255,255,0.10)');
+        r.setProperty('--border-strong', 'rgba(255,255,255,0.16)');
+        r.setProperty('--text-primary', '#F5F5F7');
+        r.setProperty('--text-secondary', '#98989D');
+        r.setProperty('--logo-bg', 'transparent');
+        btn.textContent = 'Theme: Dark';
+      }
+    }
+    let agentActive = false;
+    function toggleMode(btn) {
+      agentActive = !agentActive;
+      const lbl = document.getElementById('composer-mode-label');
+      const dot = document.getElementById('composer-mode-dot');
+      if (agentActive) {
+        btn.className = 'mode-agent';
+        if (lbl) lbl.textContent = 'Agent';
+        if (dot) dot.style.background = '#FFFFFF';
+      } else {
+        btn.className = 'mode-chat';
+        if (lbl) lbl.textContent = 'Chat';
+        if (dot) dot.style.background = 'var(--heading-tone, #A7F3D0)';
+      }
+    }
+    function setPalette(accent, thinking, heading, tint, name, btn) {
+      const root = document.documentElement.style;
+      root.setProperty('--active-accent', accent);
+      root.setProperty('--thinking-tone', thinking);
+      root.setProperty('--heading-tone', heading);
+      root.setProperty('--surface-tint', tint);
+      // Harmonize Agent crimson/coral accent subtly with each personality temperature
+      const agentPairs = {
+        'Friendly': ['#B91C1C', '#F87171'],
+        'Professional': ['#9F1239', '#FB7185'],
+        'Concise': ['#BE123C', '#FDA4AF'],
+        'Teacher': ['#C2410C', '#FB923C'],
+        'Technical': ['#B91C1C', '#FCA5A5'],
+        'Creative': ['#BE185D', '#F472B6'],
+        'Critical': ['#A21CAF', '#E879F9'],
+        'Custom': ['#C62828', '#FF6961'],
+      };
+      const pair = agentPairs[name] || ['#C62828', '#FF6961'];
+      root.setProperty('--agent-pill-bg', pair[0]);
+      root.setProperty('--agent-pill-border', pair[1]);
+      const lbl = document.getElementById('active-persona-label');
+      if (lbl) lbl.textContent = name;
+      document.querySelectorAll('.persona-bar .persona-pill').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+    }
+  </script>
+</body>
+</html>

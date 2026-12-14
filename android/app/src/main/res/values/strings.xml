@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Personal Agentic OS</string>
+    <string name="app_name">Buddy</string>
     <string name="app_subtitle">Private fast-routed AI workspace and agent harness</string>
 
     <!-- Auth -->
@@ -37,8 +37,8 @@
     <string name="mode_chat">Chat</string>
     <string name="auto_fastest">Auto Fastest</string>
     <string name="composer_hint">Ask anything…</string>
-    <string name="empty_workspace_title">Ready when you are</string>
-    <string name="empty_workspace_body">Ask in Chat mode for fast answers, or switch to Agent for web research, Python sandbox, Git, and files.</string>
+    <string name="empty_workspace_title">Hey, I\'m Buddy</string>
+    <string name="empty_workspace_body">Tap Chat for fast answers or Agent for web research, Python, drawsvg visuals, and files.</string>
     <string name="action_dismiss">Dismiss</string>
     <string name="action_resend">Resend</string>
     <string name="action_copy">Copy</string>

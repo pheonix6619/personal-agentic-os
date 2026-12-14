@@ -462,10 +462,10 @@ fun WorkspaceScreen(
     } else {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            gesturesEnabled = drawerState.isOpen,
+            gesturesEnabled = true,
             drawerContent = {
                 ModalDrawerSheet(
-                    drawerContainerColor = MaterialTheme.colorScheme.surface,
+                    drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
                 ) {
                     drawerBody()
                 }

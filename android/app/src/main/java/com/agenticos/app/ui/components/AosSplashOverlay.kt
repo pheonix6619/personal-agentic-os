@@ -22,51 +22,47 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.agenticos.app.ui.theme.LocalAtelierColors
 import com.agenticos.app.ui.theme.MonoTelemetryStyle
 import kotlinx.coroutines.delay
 
 /**
- * Lightweight animated Kernel Splash Overlay (<650ms total) aligned with the
- * existing geometric launcher icon (#0F0F0E canvas, #F4F1EA frame, #34D399 chevron).
+ * Lightweight animated Buddy Splash Overlay (~1.1s total, +20% paced reveal)
+ * aligned with the borderless `>-` mark (> active personality accent, - pure #FFFFFF).
  */
 @Composable
 fun AosSplashOverlay(
     reducedMotion: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var visible by remember { mutableStateOf(!reducedMotion) }
+    var visible by remember { mutableStateOf(true) }
     var animateIn by remember { mutableStateOf(false) }
 
     val progress by animateFloatAsState(
         targetValue = if (animateIn) 1f else 0f,
-        animationSpec = tween(durationMillis = if (reducedMotion) 1 else 420, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (reducedMotion) 260 else 520, easing = FastOutSlowInEasing),
         label = "splashReveal",
     )
 
     LaunchedEffect(reducedMotion) {
-        if (reducedMotion) {
-            visible = false
-            return@LaunchedEffect
-        }
         animateIn = true
-        delay(560)
+        delay(if (reducedMotion) 460L else 680L)
         visible = false
     }
 
     AnimatedVisibility(
         visible = visible,
-        exit = fadeOut(tween(180)),
+        exit = fadeOut(tween(if (reducedMotion) 180 else 220)),
         modifier = modifier,
     ) {
-        val frameColor = MaterialTheme.colorScheme.onBackground
-        val signalColor = LocalAtelierColors.current.signal
+        val semantic = LocalAtelierColors.current
+        val signalColor = semantic.signal
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -77,56 +73,64 @@ fun AosSplashOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Canvas(modifier = Modifier.size(72.dp)) {
-                    val stroke = size.minDimension * 0.085f
-                    val inset = stroke * 1.4f
-                    drawRoundRect(
-                        color = frameColor.copy(alpha = 0.25f + 0.75f * progress),
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - inset * 2, size.height - inset * 2),
-                        cornerRadius = CornerRadius(size.minDimension * 0.22f),
-                        style = Stroke(width = stroke),
-                    )
-                    val cx = size.width * 0.27f
-                    val eyeY = size.height * 0.46f
-                    val step = size.minDimension * 0.14f
-                    val chevronP = (progress * 1.25f).coerceIn(0f, 1f)
-                    drawLine(
-                        color = signalColor,
-                        start = Offset(cx, eyeY - step * 0.85f),
-                        end = Offset(
-                            cx + step * 1.05f * chevronP,
-                            (eyeY - step * 0.85f) + step * 0.85f * chevronP,
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .graphicsLayer { alpha = 0.2f + 0.8f * progress }
+                        .then(
+                            if (!semantic.isDark) {
+                                Modifier
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                                    .background(Color(0xFF1C1C1E))
+                            } else {
+                                Modifier
+                            }
                         ),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round,
-                    )
-                    if (progress > 0.35f) {
-                        val legP = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(modifier = Modifier.size(64.dp)) {
+                        val stroke = size.minDimension * 0.115f
+                        val cx = size.width * 0.22f
+                        val eyeY = size.height * 0.50f
+                        val step = size.minDimension * 0.17f
+                        val chevronP = (progress * 1.25f).coerceIn(0f, 1f)
                         drawLine(
                             color = signalColor,
-                            start = Offset(cx + step * 1.05f, eyeY),
+                            start = Offset(cx, eyeY - step * 0.9f),
                             end = Offset(
-                                cx + step * 1.05f * (1f - legP),
-                                eyeY + step * 0.85f * legP,
+                                cx + step * 1.15f * chevronP,
+                                (eyeY - step * 0.9f) + step * 0.9f * chevronP,
                             ),
                             strokeWidth = stroke,
                             cap = StrokeCap.Round,
                         )
-                    }
-                    if (progress > 0.55f) {
-                        val barP = ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                        drawLine(
-                            color = frameColor,
-                            start = Offset(cx + step * 2.1f, eyeY),
-                            end = Offset(cx + step * (2.1f + 1.15f * barP), eyeY),
-                            strokeWidth = stroke,
-                            cap = StrokeCap.Round,
-                        )
+                        if (progress > 0.35f) {
+                            val legP = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                            drawLine(
+                                color = signalColor,
+                                start = Offset(cx + step * 1.15f, eyeY),
+                                end = Offset(
+                                    cx + step * 1.15f * (1f - legP),
+                                    eyeY + step * 0.9f * legP,
+                                ),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        if (progress > 0.52f) {
+                            val barP = ((progress - 0.52f) / 0.48f).coerceIn(0f, 1f)
+                            drawLine(
+                                color = Color.White,
+                                start = Offset(cx + step * 2.15f, eyeY),
+                                end = Offset(cx + step * (2.15f + 1.25f * barP), eyeY),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round,
+                            )
+                        }
                     }
                 }
                 Text(
-                    text = "PERSONAL AGENTIC OS",
+                    text = "BUDDY",
                     style = MonoTelemetryStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = progress),
                 )

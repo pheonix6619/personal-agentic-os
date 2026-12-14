@@ -356,4 +356,15 @@ class ComprehensiveFeatureTests {
         assertFalse(sanitized.contains("<script", ignoreCase = true))
         assertFalse(sanitized.contains("onclick=", ignoreCase = true))
     }
+
+    @Test
+    fun personalityHarmonicPaletteAssignsDistinctThinkingAndSignalColors() {
+        val ids = listOf("friendly", "professional", "concise", "teacher", "technical", "creative", "critical", "custom_starter")
+        val signals = ids.map { com.agenticos.app.ui.theme.personalityHarmonicPalette(it, isDark = true).signal }.toSet()
+        assertEquals(ids.size, signals.size)
+        ids.forEach { id ->
+            val p = com.agenticos.app.ui.theme.personalityHarmonicPalette(id, isDark = true)
+            assertTrue("Thinking tone should differ from primary signal for $id", p.signal != p.thinkingTone)
+        }
+    }
 }

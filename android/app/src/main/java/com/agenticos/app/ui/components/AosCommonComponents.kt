@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,8 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -75,44 +75,51 @@ import com.agenticos.app.ui.theme.MonoTelemetryStyle
 @Composable
 fun KernelMarkIcon(
     modifier: Modifier = Modifier,
-    size: Dp = 26.dp,
+    size: Dp = 28.dp,
 ) {
-    val frameColor = MaterialTheme.colorScheme.onBackground
-    val signalColor = LocalAtelierColors.current.signal
-    Canvas(modifier = modifier.size(size)) {
-        val stroke = this.size.minDimension * 0.11f
-        val inset = stroke * 1.2f
-        drawRoundRect(
-            color = frameColor,
-            topLeft = Offset(inset, inset),
-            size = Size(this.size.width - inset * 2, this.size.height - inset * 2),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(this.size.minDimension * 0.22f),
-            style = Stroke(width = stroke),
-        )
-        val cx = this.size.width * 0.27f
-        val eyeY = this.size.height * 0.46f
-        val step = this.size.minDimension * 0.14f
-        drawLine(
-            signalColor,
-            Offset(cx, eyeY - step * 0.85f),
-            Offset(cx + step * 1.05f, eyeY),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            signalColor,
-            Offset(cx + step * 1.05f, eyeY),
-            Offset(cx, eyeY + step * 0.85f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            frameColor,
-            Offset(cx + step * 2.1f, eyeY),
-            Offset(cx + step * 3.25f, eyeY),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round,
-        )
+    val semantic = LocalAtelierColors.current
+    val signalColor = semantic.signal
+    Box(
+        modifier = modifier
+            .size(size)
+            .then(
+                if (!semantic.isDark) {
+                    Modifier
+                        .clip(RoundedCornerShape(size * 0.28f))
+                        .background(Color(0xFF1C1C1E))
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(size * 0.88f)) {
+            val stroke = this.size.minDimension * 0.135f
+            val cx = this.size.width * 0.16f
+            val eyeY = this.size.height * 0.50f
+            val step = this.size.minDimension * 0.21f
+            drawLine(
+                signalColor,
+                Offset(cx, eyeY - step * 0.85f),
+                Offset(cx + step * 1.05f, eyeY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                signalColor,
+                Offset(cx + step * 1.05f, eyeY),
+                Offset(cx, eyeY + step * 0.85f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                Color.White,
+                Offset(cx + step * 1.95f, eyeY),
+                Offset(cx + step * 3.10f, eyeY),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
     }
 }
 
@@ -128,40 +135,42 @@ fun AosTopAppBar(
     modifier: Modifier = Modifier,
 ) {
     val semantic = LocalAtelierColors.current
+    val circleBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 8.dp),
+            .height(58.dp)
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        IconButton(
-            onClick = onOpenDrawer,
-            modifier = Modifier.size(48.dp),
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpenDrawer),
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Menu,
-                contentDescription = stringResource(R.string.cd_open_drawer),
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
+            KernelMarkIcon(size = 30.dp)
         }
 
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = CircleShape,
+                border = circleBorder,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 40.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onOpenModels),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -198,22 +207,30 @@ fun AosTopAppBar(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(contentAlignment = Alignment.TopEnd) {
-                IconButton(
-                    onClick = onOpenMemory,
-                    modifier = Modifier.size(48.dp),
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = CircleShape,
+                    border = circleBorder,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenMemory),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Memory,
-                        contentDescription = stringResource(R.string.cd_memory_sheet),
-                        tint = MaterialTheme.colorScheme.onBackground,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Storage,
+                            contentDescription = stringResource(R.string.cd_memory_sheet),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
                 if (memoryCount > 0) {
                     Box(
                         modifier = Modifier
-                            .padding(top = 6.dp, end = 6.dp)
                             .clip(CircleShape)
                             .background(semantic.signal)
                             .padding(horizontal = 5.dp, vertical = 1.dp),
@@ -227,15 +244,23 @@ fun AosTopAppBar(
                 }
             }
 
-            IconButton(
-                onClick = onOpenFiles,
-                modifier = Modifier.size(48.dp),
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = CircleShape,
+                border = circleBorder,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenFiles),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Folder,
-                    contentDescription = stringResource(R.string.cd_files_sheet),
-                    tint = MaterialTheme.colorScheme.onBackground,
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Folder,
+                        contentDescription = stringResource(R.string.cd_files_sheet),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }

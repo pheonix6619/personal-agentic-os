@@ -3,6 +3,7 @@ package com.agenticos.app.ui.screens.settings
 import android.content.ClipData
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -276,8 +277,13 @@ fun SettingsScreen(
                     onToggle = { toggleSection("api_key") },
                     headerAction = {
                         TextButton(onClick = { onEvent(SettingsUiEvent.ShowTutorial(true)) }) {
-                            Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(" Guide", maxLines = 1)
+                            Icon(
+                                Icons.Outlined.HelpOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(" Guide", maxLines = 1, color = MaterialTheme.colorScheme.onSurface)
                         }
                     },
                 ) {
@@ -326,98 +332,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2. Appearance & Motion
-                val themeLabel = when (state.preferences.themeMode) {
-                    ThemeMode.SYSTEM -> "System"
-                    ThemeMode.DARK -> "Dark"
-                    ThemeMode.LIGHT -> "Light"
-                }
-                AccordionSectionCard(
-                    title = "Appearance & Motion",
-                    summary = "$themeLabel · ${state.preferences.accentPreset.label} · ${if (state.preferences.hapticsEnabled) "Haptics On" else "Haptics Off"}",
-                    expanded = expandedSection == "appearance",
-                    onToggle = { toggleSection("appearance") },
-                ) {
-                    val modes = listOf(
-                        ThemeMode.SYSTEM to "System",
-                        ThemeMode.DARK to "Dark",
-                        ThemeMode.LIGHT to "Light",
-                    )
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        modes.forEachIndexed { idx, (mode, label) ->
-                            SegmentedButton(
-                                selected = state.preferences.themeMode == mode,
-                                onClick = { onEvent(SettingsUiEvent.SelectThemeMode(mode)) },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                            ) {
-                                Text(label)
-                            }
-                        }
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        SettingsToggleRow(
-                            label = stringResource(R.string.label_dynamic_color),
-                            checked = state.preferences.useDynamicColor,
-                            onCheckedChange = { onEvent(SettingsUiEvent.ToggleDynamicColor(it)) },
-                        )
-                    }
-
-                    if (!state.preferences.useDynamicColor) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = stringResource(R.string.label_accent_color),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AccentPreset.entries.forEach { preset ->
-                                    val selected = state.preferences.accentPreset == preset
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(preset.seedHex))
-                                            .then(
-                                                if (selected) {
-                                                    Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                            .clickable { onEvent(SettingsUiEvent.SelectAccent(preset)) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (selected) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Check,
-                                                contentDescription = preset.label,
-                                                tint = Color(0xFF0F0F0E),
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    SettingsToggleRow(
-                        label = stringResource(R.string.label_haptics),
-                        checked = state.preferences.hapticsEnabled,
-                        onCheckedChange = { onEvent(SettingsUiEvent.ToggleHaptics(it)) },
-                    )
-                    SettingsToggleRow(
-                        label = stringResource(R.string.label_reduced_motion),
-                        checked = state.preferences.reducedMotionOverride,
-                        onCheckedChange = { onEvent(SettingsUiEvent.ToggleReducedMotion(it)) },
-                    )
-                }
-
-                // 3. Assistant Persona & Style (On-Device)
+                // 2. Assistant Persona & Style (On-Device)
                 val activePersona = state.personalityConfig.personalities.firstOrNull {
                     it.id == state.personalityConfig.activePersonalityId
                 }
@@ -453,7 +368,7 @@ fun SettingsScreen(
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                             .padding(10.dp),
                     ) {
-                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = semantic.signal, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                         Text(
                             text = "Global system prompt & ASD-STE100 schema are internally audited on the server.",
                             style = MaterialTheme.typography.bodySmall,
@@ -608,6 +523,19 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                    SettingsToggleRow(
+                        label = stringResource(R.string.label_haptics),
+                        checked = state.preferences.hapticsEnabled,
+                        onCheckedChange = { onEvent(SettingsUiEvent.ToggleHaptics(it)) },
+                    )
+                    SettingsToggleRow(
+                        label = stringResource(R.string.label_reduced_motion),
+                        checked = state.preferences.reducedMotionOverride,
+                        onCheckedChange = { onEvent(SettingsUiEvent.ToggleReducedMotion(it)) },
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                     Text("App Updates (OTA)", style = MaterialTheme.typography.titleSmall)
                     val rel = state.otaRelease
                     val hasUpdate = rel != null && rel.available && rel.versionCode > BuildConfig.VERSION_CODE
@@ -700,7 +628,8 @@ private fun AccordionSectionCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),

@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
@@ -76,8 +77,10 @@ fun AosComposerDock(
     val canSend = !isStreaming && !isUploadingImage && (promptText.isNotBlank() || pendingImages.isNotEmpty() || !quizAttachmentSummary.isNullOrBlank())
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = if (semantic.isDark) Color(0xFF1F1F1C) else Color(0xFFFFFFFF),
         shape = RoundedCornerShape(24.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        tonalElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
@@ -196,30 +199,37 @@ fun AosComposerDock(
                 }
             }
 
-            BasicTextField(
-                value = promptText,
-                onValueChange = onPromptChange,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(semantic.signal),
-                maxLines = 5,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 28.dp)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                    .tapOnlyFocus(),
-                decorationBox = { innerTextField ->
-                    if (promptText.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.composer_hint),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    innerTextField()
-                },
-            )
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (semantic.isDark) Color(0xFF151513) else Color(0xFFF3F3EE))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                BasicTextField(
+                    value = promptText,
+                    onValueChange = onPromptChange,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(semantic.signal),
+                    maxLines = 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 24.dp)
+                        .tapOnlyFocus(),
+                    decorationBox = { innerTextField ->
+                        if (promptText.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.composer_hint),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        innerTextField()
+                    },
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -230,20 +240,19 @@ fun AosComposerDock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    val agentRedContainer = Color(0xFFC62828)
-                    val agentRedBorder = Color(0xFFF87171)
+                    val chatGreenContainer = lerp(Color(0xFF09090B), semantic.signal, 0.42f)
+                    val chatGreenBorder = semantic.signal
+                    val chatGreenDot = semantic.uiHeading
                     Surface(
-                        color = if (effectiveAgentMode) agentRedContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        color = if (effectiveAgentMode) semantic.agentContainer else chatGreenContainer,
                         shape = CircleShape,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (effectiveAgentMode) agentRedBorder
-                            else if (supportsTools) MaterialTheme.colorScheme.outline
-                            else MaterialTheme.colorScheme.outlineVariant,
+                            if (effectiveAgentMode) semantic.agentBorder else chatGreenBorder,
                         ),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 40.dp)
-                            .alpha(if (supportsTools) 1f else 0.45f)
+                            .alpha(if (supportsTools) 1f else 0.78f)
                             .clip(CircleShape)
                             .clickable(enabled = supportsTools) {
                                 view.triggerAosHaptic(hapticsEnabled)
@@ -260,19 +269,13 @@ fun AosComposerDock(
                                     .size(7.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (effectiveAgentMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                        if (effectiveAgentMode) Color.White else chatGreenDot
                                     ),
                             )
                             Text(
                                 text = stringResource(if (effectiveAgentMode) R.string.mode_agent else R.string.mode_chat),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (effectiveAgentMode) {
-                                    Color.White
-                                } else if (supportsTools) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                color = Color.White,
                             )
                         }
                     }

@@ -24,8 +24,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
+import com.agenticos.app.domain.model.LocalPersonalityConfig
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.usecase.ManageProfileSecurityUseCase
+import com.agenticos.app.domain.usecase.PersonalityManagerUseCase
 import com.agenticos.app.domain.usecase.PreferencesAndExtensionsUseCase
 import com.agenticos.app.ui.components.AosSplashOverlay
 import com.agenticos.app.ui.components.AppUpdateViewModel
@@ -46,6 +48,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var profileSecurityUseCase: ManageProfileSecurityUseCase
 
+    @Inject
+    lateinit var personalityManagerUseCase: PersonalityManagerUseCase
+
     private var sharedTextState by mutableStateOf<String?>(null)
     private var sharedImagesState by mutableStateOf<List<Uri>>(emptyList())
 
@@ -65,6 +70,9 @@ class MainActivity : ComponentActivity() {
                     hapticsEnabled = true,
                     reducedMotionOverride = false,
                 )
+            )
+            val personalityConfig by personalityManagerUseCase.observeConfig().collectAsStateWithLifecycle(
+                initialValue = LocalPersonalityConfig()
             )
             val appUpdateViewModel: AppUpdateViewModel = hiltViewModel()
             val updateState by appUpdateViewModel.state.collectAsStateWithLifecycle()
@@ -88,6 +96,7 @@ class MainActivity : ComponentActivity() {
             AtelierTheme(
                 themeMode = prefs.themeMode,
                 accentPreset = prefs.accentPreset,
+                activePersonalityId = personalityConfig.activePersonalityId,
                 useDynamicColor = prefs.useDynamicColor,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {

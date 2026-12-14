@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.agenticos.app.ui.components.tapOnlyFocus
 import androidx.compose.ui.res.stringResource
@@ -85,12 +86,14 @@ fun NavigationDrawerContent(
 ) {
     val semantic = LocalAtelierColors.current
     var modulesExpanded by rememberSaveable { mutableStateOf(true) }
+    var searchBarOpen by rememberSaveable { mutableStateOf(false) }
+    val showSearchField = searchBarOpen || searchQuery.isNotBlank()
 
     Column(
         modifier = modifier
             .width(304.dp)
             .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .systemBarsPadding()
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
@@ -103,25 +106,73 @@ fun NavigationDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                KernelMarkIcon(size = 22.dp)
+                KernelMarkIcon(size = 26.dp)
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            IconButton(
-                onClick = onCycleTheme,
-                modifier = Modifier.size(44.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = if (themeMode == ThemeMode.LIGHT) {
-                        Icons.Outlined.DarkMode
-                    } else {
-                        Icons.Outlined.LightMode
-                    },
-                    contentDescription = stringResource(R.string.label_theme_mode),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable { searchBarOpen = !searchBarOpen },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.hint_search_chats),
+                            tint = if (showSearchField) semantic.signal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onCycleTheme),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (themeMode == ThemeMode.LIGHT) {
+                                Icons.Outlined.DarkMode
+                            } else {
+                                Icons.Outlined.LightMode
+                            },
+                            contentDescription = stringResource(R.string.label_theme_mode),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showSearchField) {
+            Column {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = { Text(stringResource(R.string.hint_search_chats)) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tapOnlyFocus(enabled = searchFocusable && showSearchField),
                 )
             }
         }
@@ -132,31 +183,17 @@ fun NavigationDrawerContent(
             onClick = onNewChat,
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = semantic.signal,
+                contentColor = Color(0xFF09090B),
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(46.dp),
         ) {
             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(stringResource(R.string.action_new_chat))
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = onSearchChange,
-            placeholder = { Text(stringResource(R.string.hint_search_chats)) },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .tapOnlyFocus(enabled = searchFocusable),
-        )
 
         Spacer(modifier = Modifier.height(10.dp))
 
