@@ -70,7 +70,7 @@ fun AtelierTheme(
             errorCoral = Color(0xFFF87171),
             codeWell = colorScheme.surfaceContainerLowest,
             codeText = Color(0xFFE6EDF3),
-            quizSelectedSurface = colorScheme.primaryContainer,
+            quizSelectedSurface = Color(0xFF152820),
             topEdgeSheen = Color(0x10FFFFFF),
         )
     } else {
@@ -82,7 +82,7 @@ fun AtelierTheme(
             errorCoral = Color(0xFFDC2626),
             codeWell = colorScheme.surfaceContainerLowest,
             codeText = Color(0xFF14181F),
-            quizSelectedSurface = colorScheme.primaryContainer,
+            quizSelectedSurface = Color(0xFFD1FAE5),
             topEdgeSheen = Color(0x0F000000),
         )
     }

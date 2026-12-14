@@ -51,8 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.agenticos.app.ui.components.tapOnlyFocus
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -155,7 +155,7 @@ fun NavigationDrawerContent(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .focusProperties { canFocus = searchFocusable },
+                .tapOnlyFocus(enabled = searchFocusable),
         )
 
         Spacer(modifier = Modifier.height(10.dp))

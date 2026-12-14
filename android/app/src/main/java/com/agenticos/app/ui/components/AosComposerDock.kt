@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
@@ -206,7 +207,8 @@ fun AosComposerDock(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 28.dp)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .tapOnlyFocus(),
                 decorationBox = { innerTextField ->
                     if (promptText.isEmpty()) {
                         Text(
@@ -228,18 +230,20 @@ fun AosComposerDock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    val agentRedContainer = Color(0xFFC62828)
+                    val agentRedBorder = Color(0xFFF87171)
                     Surface(
-                        color = if (effectiveAgentMode) semantic.quizSelectedSurface else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (effectiveAgentMode) agentRedContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = CircleShape,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (effectiveAgentMode) semantic.signal.copy(alpha = 0.5f)
+                            if (effectiveAgentMode) agentRedBorder
                             else if (supportsTools) MaterialTheme.colorScheme.outline
                             else MaterialTheme.colorScheme.outlineVariant,
                         ),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 40.dp)
-                            .alpha(if (supportsTools) 1f else 0.36f)
+                            .alpha(if (supportsTools) 1f else 0.45f)
                             .clip(CircleShape)
                             .clickable(enabled = supportsTools) {
                                 view.triggerAosHaptic(hapticsEnabled)
@@ -256,13 +260,15 @@ fun AosComposerDock(
                                     .size(7.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (effectiveAgentMode) semantic.signal else MaterialTheme.colorScheme.onSurfaceVariant
+                                        if (effectiveAgentMode) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                     ),
                             )
                             Text(
                                 text = stringResource(if (effectiveAgentMode) R.string.mode_agent else R.string.mode_chat),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = if (supportsTools) {
+                                color = if (effectiveAgentMode) {
+                                    Color.White
+                                } else if (supportsTools) {
                                     MaterialTheme.colorScheme.onSurface
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant

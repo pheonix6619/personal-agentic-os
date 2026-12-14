@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -188,7 +190,7 @@ fun WorkspaceScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
 
     // Dismiss active focus and keyboard whenever the modal sidebar transitions open or closed.
-    LaunchedEffect(drawerState.targetValue, isExpanded) {
+    LaunchedEffect(drawerState.currentValue, drawerState.targetValue, isExpanded) {
         if (!isExpanded) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
@@ -304,7 +306,7 @@ fun WorkspaceScreen(
             onPlannedModuleClick = { note ->
                 scope.launch { snackbarHostState.showSnackbar(note) }
             },
-            searchFocusable = isExpanded || drawerState.isOpen,
+            searchFocusable = isExpanded || drawerState.currentValue == DrawerValue.Open,
         )
     }
 
@@ -331,9 +333,21 @@ fun WorkspaceScreen(
                         keyboardController?.hide()
                         if (!isExpanded) scope.launch { drawerState.open() }
                     },
-                    onOpenModels = { onEvent(WorkspaceUiEvent.OpenModelSheet(true)) },
-                    onOpenMemory = { onEvent(WorkspaceUiEvent.OpenMemorySheet(true)) },
-                    onOpenFiles = { onEvent(WorkspaceUiEvent.OpenFilesSheet(true)) },
+                    onOpenModels = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        onEvent(WorkspaceUiEvent.OpenModelSheet(true))
+                    },
+                    onOpenMemory = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        onEvent(WorkspaceUiEvent.OpenMemorySheet(true))
+                    },
+                    onOpenFiles = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        onEvent(WorkspaceUiEvent.OpenFilesSheet(true))
+                    },
                     modifier = Modifier.statusBarsPadding(),
                 )
             },
@@ -691,8 +705,9 @@ private fun MessageRow(
             }
             if (message.contentText.isNotBlank()) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.widthIn(max = 310.dp),
                 ) {
                     Text(
@@ -745,8 +760,63 @@ private fun MessageRow(
                     onEvent(WorkspaceUiEvent.SubmitStructuredPrompt(prompt, onErr))
                 },
             )
+            if (isActiveStream) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = LocalAtelierColors.current.signal,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "Streaming response…",
+                        style = MonoTelemetryStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         } else if (isActiveStream) {
-            AosSkeletonBlock(reducedMotion = reducedMotion, height = 34.dp)
+            val semantic = LocalAtelierColors.current
+            Surface(
+                color = semantic.codeWell,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = semantic.signal,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (message.thinkingText.isNotBlank()) {
+                                "Thinking through response…"
+                            } else {
+                                "Generating response…"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    AosSkeletonBlock(reducedMotion = reducedMotion, height = 12.dp)
+                    AosSkeletonBlock(
+                        reducedMotion = reducedMotion,
+                        height = 12.dp,
+                        modifier = Modifier.fillMaxWidth(0.68f),
+                    )
+                }
+            }
         }
 
         message.artifacts.forEach { file ->

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,9 +70,9 @@ fun AosAgentNarrationBar(
     var expanded by rememberSaveable { mutableStateOf(false) }
     val semantic = LocalAtelierColors.current
     val statusLabel = when {
-        !activeToolName.isNullOrBlank() -> "Running $activeToolName"
-        isStreaming && thinkingText.isNotBlank() -> "Reasoning"
-        isStreaming -> "Connecting"
+        !activeToolName.isNullOrBlank() -> "Running $activeToolName…"
+        isStreaming && thinkingText.isNotBlank() -> "Thinking…"
+        isStreaming -> "Connecting…"
         toolRuns.isNotEmpty() -> "${toolRuns.size} tools used"
         thinkingText.isNotBlank() -> stringResource(R.string.label_thought_process)
         else -> "${recalledMemories.size} memory items"
@@ -88,7 +89,14 @@ fun AosAgentNarrationBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (isStreaming) {
-                AosAcousticWave(reducedMotion = reducedMotion, color = semantic.telemetrySky)
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = semantic.telemetrySky,
+                    modifier = Modifier.size(14.dp),
+                )
+                if (!reducedMotion) {
+                    AosAcousticWave(reducedMotion = false, color = semantic.telemetrySky)
+                }
             } else {
                 Box(
                     modifier = Modifier
@@ -170,16 +178,48 @@ fun AosAgentNarrationBar(
                 }
 
                 if (thinkingText.isNotBlank()) {
-                    Text(
-                        text = stringResource(R.string.label_thought_process),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = semantic.telemetrySky,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.label_thought_process),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = semantic.telemetrySky,
+                        )
+                        if (isStreaming) {
+                            CircularProgressIndicator(
+                                strokeWidth = 1.8.dp,
+                                color = semantic.telemetrySky,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = thinkingText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                } else if (isStreaming && toolRuns.isEmpty() && recalledMemories.isEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = semantic.telemetrySky,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (!activeToolName.isNullOrBlank()) {
+                                "Executing $activeToolName…"
+                            } else {
+                                "Waiting for model reasoning & response…"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

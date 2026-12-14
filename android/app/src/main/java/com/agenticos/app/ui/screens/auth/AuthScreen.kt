@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.ui.components.KernelMarkIcon
+import com.agenticos.app.ui.components.tapOnlyFocus
 import com.agenticos.app.ui.theme.LocalAtelierColors
 import com.agenticos.app.ui.theme.MonoTelemetryStyle
 
@@ -335,6 +336,7 @@ fun AuthScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .tapOnlyFocus()
                             .semantics { contentType = ContentType.Username },
                     )
 

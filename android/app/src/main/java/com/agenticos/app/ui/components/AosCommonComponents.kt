@@ -44,16 +44,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -390,4 +400,48 @@ fun AosSkeletonBlock(
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
     )
+}
+
+/**
+ * Prevents Compose from auto-focusing or restoring focus onto an input field during drawer/screen transitions.
+ * Focus is allowed strictly when the user directly taps the field, and clears immediately once focus leaves.
+ */
+fun Modifier.tapOnlyFocus(enabled: Boolean = true): Modifier = composed {
+    var allowFocus by remember { mutableStateOf(false) }
+    var isFocusedNow by remember { mutableStateOf(false) }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            allowFocus = false
+        }
+    }
+    LaunchedEffect(allowFocus) {
+        if (allowFocus) {
+            kotlinx.coroutines.delay(450L)
+            if (!isFocusedNow) {
+                allowFocus = false
+            }
+        }
+    }
+
+    this
+        .pointerInput(enabled) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (enabled && event.type == PointerEventType.Press) {
+                        allowFocus = true
+                    }
+                }
+            }
+        }
+        .onFocusChanged { state ->
+            isFocusedNow = state.isFocused
+            if (!state.isFocused) {
+                allowFocus = false
+            }
+        }
+        .focusProperties {
+            canFocus = enabled && allowFocus
+        }
 }

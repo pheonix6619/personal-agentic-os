@@ -2,7 +2,7 @@
 
 **Personal Agentic OS** is your self-hosted personal AI operating system. It combines a native **Android (Kotlin + Jetpack Compose)** app, a lightweight **FastAPI + SQLite FTS5** backend server, and a **Svelte 5 PWA** web console powered by your own free NVIDIA NIM API key.
 
-- **Current Version:** `v1.3.4` (`versionCode = 8`)
+- **Current Version:** `v1.3.5` (`versionCode = 9`)
 - **Main Author:** Naga Chaithanya kanchanapally (`chaithanyakanchanapally2.0@gmail.com`)
 - **Engineering Partner / Co-Author:** Antigravity (`agy`)
 

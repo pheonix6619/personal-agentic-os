@@ -2,6 +2,7 @@ package com.agenticos.app.ui.screens.workspace
 
 import android.net.Uri
 import android.os.SystemClock
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agenticos.app.domain.model.ChatMessage
@@ -33,7 +34,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -43,6 +46,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class WorkspaceViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle,
     private val profileSecurity: ManageProfileSecurityUseCase,
     private val conversationCatalog: ConversationCatalogUseCase,
     private val uploadAttachment: UploadAttachmentUseCase,
@@ -70,7 +74,27 @@ class WorkspaceViewModel @Inject constructor(
         observePreferences()
         observePersonalityConfig()
         observeCachedConversations()
+        persistActiveConversationHandle()
         initializeSessionData()
+    }
+
+    private fun persistActiveConversationHandle() {
+        viewModelScope.launch {
+            state
+                .map { it.activeConversation?.id }
+                .distinctUntilChanged()
+                .collect { activeId ->
+                    if (activeId != null) {
+                        savedStateHandle[KEY_ACTIVE_CONV_ID] = activeId
+                    } else {
+                        savedStateHandle.remove<String>(KEY_ACTIVE_CONV_ID)
+                    }
+                }
+        }
+    }
+
+    private companion object {
+        const val KEY_ACTIVE_CONV_ID = "active_conv_id"
     }
 
     fun onEvent(event: WorkspaceUiEvent) {
@@ -223,10 +247,11 @@ class WorkspaceViewModel @Inject constructor(
                     )
                 }
 
-                // Hydrate cached conversations immediately so offline launch renders history right away.
-                val cachedConvs = _state.value.conversations
-                if (cachedConvs.isNotEmpty() && _state.value.activeConversation == null) {
-                    selectConversation(cachedConvs.first().id)
+                val restoredConvId = savedStateHandle.get<String>(KEY_ACTIVE_CONV_ID)?.takeIf { it.isNotBlank() }
+                if (restoredConvId != null && _state.value.activeConversation == null) {
+                    selectConversation(restoredConvId)
+                } else if (restoredConvId == null) {
+                    runCatching { personalityManager.applyDefaultForNewChat() }
                 }
 
                 var isOffline = false
@@ -275,8 +300,8 @@ class WorkspaceViewModel @Inject constructor(
                     val synced = runCatching { conversationCatalog.syncList() }.getOrNull()
                     if (synced != null) {
                         _state.update { it.copy(conversations = synced) }
-                        if (synced.isNotEmpty() && _state.value.activeConversation == null) {
-                            selectConversation(synced.first().id)
+                        if (restoredConvId != null && _state.value.activeConversation == null && synced.any { it.id == restoredConvId }) {
+                            selectConversation(restoredConvId)
                         }
                     }
                     runCatching { refreshMemories() }
