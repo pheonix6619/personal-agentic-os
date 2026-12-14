@@ -7,6 +7,7 @@ import re
 import resource
 import shutil
 import subprocess
+import sysconfig
 import time
 import uuid
 from dataclasses import dataclass
@@ -531,6 +532,67 @@ async def tool_render_html_visual(
     return tool_msg, art
 
 
+async def tool_render_drawsvg_video(
+    ctx: ToolContext,
+    title: str,
+    python_code: str,
+    filename: str = "animation",
+) -> tuple[str, dict[str, Any]]:
+    """Run Python drawsvg (cduck/drawsvg) animation code safely in sandbox to build an animated SVG video."""
+    ws_root = user_workspace_root(ctx.settings, ctx.user_id)
+    tmp_dir = ws_root / ".sandbox_tmp"
+    tmp_dir.mkdir(exist_ok=True)
+    safe_stem = re.sub(r"[^a-zA-Z0-9_.-]+", "_", Path(filename or "animation").stem)[:64] or "animation"
+    rel_out = f"artifacts/{safe_stem}.svg"
+    host_out = safe_workspace_path(ctx.settings, ctx.user_id, rel_out)
+    sandbox_out = f"/workspace/{rel_out}"
+
+    runner_src = (
+        "import drawsvg as draw\n"
+        f"OUTPUT_SVG = {sandbox_out!r}\n"
+        "_ns = {'draw': draw, 'drawsvg': draw, 'OUTPUT_SVG': OUTPUT_SVG}\n"
+        f"exec(compile({python_code!r}, '<drawsvg_video>', 'exec'), _ns)\n"
+        "from pathlib import Path as _P\n"
+        "if not _P(OUTPUT_SVG).is_file():\n"
+        "    for _k in ('d', 'drawing', 'scene'):\n"
+        "        _obj = _ns.get(_k)\n"
+        "        if _obj is not None and hasattr(_obj, 'save_svg'):\n"
+        "            _obj.save_svg(OUTPUT_SVG)\n"
+        "            break\n"
+    )
+    script_file = tmp_dir / f"drawsvg_{uuid.uuid4().hex[:8]}.py"
+    script_file.write_text(runner_src, encoding="utf-8")
+    try:
+        exec_result = await _run_in_bwrap(
+            ctx,
+            [sysconfig.get_config_var("BINDIR") and "/usr/bin/python3" or "python3", f"/workspace/.sandbox_tmp/{script_file.name}"],
+            timeout_s=15,
+        )
+    finally:
+        script_file.unlink(missing_ok=True)
+
+    if not host_out.is_file():
+        return (
+            f"drawsvg script did not produce `{rel_out}`. Save a `drawsvg.Drawing` to `OUTPUT_SVG` (or assign `d`).\n{exec_result}",
+            {},
+        )
+
+    raw_svg = host_out.read_text(encoding="utf-8", errors="replace")
+    cleaned = _sanitize_visual_markup(raw_svg)[:180_000]
+    cleaned = re.sub(r"^\s*<\?xml[^>]*\?>\s*", "", cleaned, flags=re.IGNORECASE).strip()
+    if "<svg" not in cleaned[:200].lower():
+        return f"Generated output is not valid SVG markup.\n{exec_result}", {}
+
+    host_out.write_text(cleaned, encoding="utf-8")
+    art = await _register_artifact(ctx, host_out, "image/svg+xml")
+    tool_msg = (
+        f"Rendered animated vector video with drawsvg ({title}): {art['filename']} ({art['byte_size']} B) -> {art['download_url']}\n"
+        f"Embed this exact fenced block directly in your response so it plays smoothly inline:\n"
+        f"```svg\n{cleaned}\n```"
+    )
+    return tool_msg, art
+
+
 def _sandbox_rlimits() -> None:
     """Apply tight kernel resource limits inside the sandboxed child process."""
     os.setsid()
@@ -544,6 +606,7 @@ async def _run_in_bwrap(ctx: ToolContext, argv: list[str], timeout_s: int = 15) 
     """Execute a command inside bubblewrap (--unshare-all, no network, workspace-only write, zero host secrets)."""
     bwrap_bin = shutil.which("bwrap") or "/usr/bin/bwrap"
     ws_root = user_workspace_root(ctx.settings, ctx.user_id)
+    purelib = sysconfig.get_paths().get("purelib", "")
 
     cmd = [
         bwrap_bin,
@@ -553,6 +616,10 @@ async def _run_in_bwrap(ctx: ToolContext, argv: list[str], timeout_s: int = 15) 
         "--ro-bind", "/lib64", "/lib64",
         "--ro-bind-try", "/bin", "/bin",
         "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
+    ]
+    if purelib and Path(purelib).is_dir():
+        cmd.extend(["--ro-bind-try", purelib, "/opt/py_libs"])
+    cmd.extend([
         "--proc", "/proc",
         "--dev", "/dev",
         "--tmpfs", "/tmp",
@@ -562,8 +629,12 @@ async def _run_in_bwrap(ctx: ToolContext, argv: list[str], timeout_s: int = 15) 
         "--new-session",
         "--",
         *argv,
-    ]
-    clean_env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "PYTHONNOUSERSITE": "1"}
+    ])
+    clean_env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/tmp",
+        "PYTHONPATH": "/opt/py_libs",
+    }
 
     async with _sandbox_semaphore:
         proc = await asyncio.create_subprocess_exec(
@@ -856,6 +927,22 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "render_drawsvg_video",
+            "description": "Execute Python `drawsvg` (cduck/drawsvg) animation code safely in sandbox to build an animated SVG vector video/diagram for visual explanations and save it as an inline playable artifact.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Short animation/video title"},
+                    "python_code": {"type": "string", "description": "Python code using `draw` (`drawsvg` 2.x: use `shape.append_anim(draw.Animate(...))`) defining Drawing `d` or saving to `OUTPUT_SVG`"},
+                    "filename": {"type": "string", "default": "animation"},
+                },
+                "required": ["title", "python_code"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_python",
             "description": "Run Python 3 code inside an isolated offline bubblewrap sandbox (256 MB RAM, 15s timeout, /workspace access only).",
             "parameters": {
@@ -965,6 +1052,14 @@ async def execute_tool(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -
             args["html_or_svg"],
             args.get("filename", "visual"),
         )
+    if tool_name == "render_drawsvg_video":
+        msg, art = await tool_render_drawsvg_video(
+            ctx,
+            args.get("title", "Animation"),
+            args["python_code"],
+            args.get("filename", "animation"),
+        )
+        return msg, (art or None)
     if tool_name == "run_python":
         return await tool_run_python(ctx, args["code"], int(args.get("timeout_s", 15))), None
     if tool_name == "run_shell":

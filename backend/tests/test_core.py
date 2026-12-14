@@ -1049,3 +1049,167 @@ async def test_render_html_visual_sanitizes_and_saves_artifact(tmp_path: Path) -
             assert dl.status_code == 200
             assert "<circle" in dl.text
             assert "<script" not in dl.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_session_180_day_ttl_and_sliding_renewal_on_me(tmp_path: Path) -> None:
+    import time
+    from app.db import get_db
+
+    settings = make_test_settings(tmp_path, nvidia_key="nvapi-mock")
+    assert settings.session_ttl_seconds == 60 * 60 * 24 * 180
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            await client.post("/api/auth/bootstrap", json={"username": "owner", "password": "StrongPassword123!"})
+            async with get_db(settings.db_path) as conn:
+                await conn.execute("UPDATE sessions SET expires_at = ?", (int(time.time()) + 3600,))
+                await conn.commit()
+
+            me_resp = await client.get("/api/auth/me")
+            assert me_resp.status_code == 200
+            async with get_db(settings.db_path) as conn:
+                async with conn.execute("SELECT expires_at FROM sessions LIMIT 1") as cur:
+                    row = await cur.fetchone()
+                    assert int(row["expires_at"]) > int(time.time()) + (settings.session_ttl_seconds - 60)
+
+
+@pytest.mark.asyncio
+async def test_pdf_upload_digest_and_pre_deletion_image_pdf_archival(tmp_path: Path) -> None:
+    import shutil
+    import time
+    import typst
+    from app.cleanup import cleanup_expired_files
+    from app.db import get_db
+
+    settings = make_test_settings(tmp_path, nvidia_key="nvapi-mock")
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            boot = await client.post("/api/auth/bootstrap", json={"username": "owner", "password": "StrongPassword123!"})
+            user_id = boot.json()["user"]["id"]
+            headers = {"X-CSRF-Token": boot.json()["csrf_token"]}
+
+            pdf_bytes = typst.compile(b"= Quarterly Report\nRevenue rose 24 percent in Q3.")
+            up = await client.post(
+                "/api/files/upload",
+                files={"file": ("quarterly_notes.pdf", pdf_bytes, "application/pdf")},
+                headers=headers,
+            )
+            assert up.status_code == 201, up.text
+            up_data = up.json()
+            assert up_data["mime_type"] == "application/pdf"
+            assert up_data["digest_rel_path"].startswith("digests/pdf_quarterly_notes_")
+
+            ws_files = await client.get("/api/workspace/files")
+            assert ws_files.status_code == 200
+            digest_items = [f for f in ws_files.json()["files"] if f["path"] == up_data["digest_rel_path"]]
+            assert len(digest_items) == 1
+            assert digest_items[0]["expires_at"] == "persistent"
+
+            # Simulate 48h expiry on uploaded PDF attachment + create an undigested expiring image turn & workspace PDF
+            import io
+            from PIL import Image
+            img_buf = io.BytesIO()
+            Image.new("RGB", (64, 64), (30, 120, 90)).save(img_buf, format="PNG")
+            raw_img = img_buf.getvalue()
+            img_up = await client.post(
+                "/api/files/upload",
+                files={"file": ("circuit_board.png", raw_img, "image/png")},
+                headers=headers,
+            )
+            assert img_up.status_code == 201
+            img_id = img_up.json()["id"]
+
+            conv = await client.post("/api/conversations", json={"title": "Diagram"}, headers=headers)
+            cid = conv.json()["conversation"]["id"]
+            async with get_db(settings.db_path) as conn:
+                await conn.execute(
+                    "INSERT INTO messages (id, conversation_id, role, content_text, model_id, status, created_at, updated_at) VALUES (?, ?, 'user', ?, '', 'completed', ?, ?)",
+                    ("m-u1", cid, "Explain this circuit schematic", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+                )
+                await conn.execute(
+                    "INSERT INTO messages (id, conversation_id, role, content_text, model_id, status, created_at, updated_at) VALUES (?, ?, 'assistant', ?, 'm', 'completed', ?, ?)",
+                    ("m-a1", cid, "R1 = 10k ohm pull-up resistor feeding U1 VCC pin 8.", "2026-01-01T00:00:01Z", "2026-01-01T00:00:01Z"),
+                )
+                await conn.execute(
+                    "UPDATE attachments SET conversation_id = ?, message_id = ?, expires_at = ? WHERE id = ?",
+                    (cid, "m-u1", int(time.time()) - 10, img_id),
+                )
+                await conn.execute("UPDATE attachments SET expires_at = ? WHERE id = ?", (int(time.time()) - 10, up_data["id"]))
+                await conn.commit()
+
+            extra_pdf = settings.workspace_dir / user_id / "stale_notes.pdf"
+            extra_pdf.write_bytes(pdf_bytes)
+            old_ts = time.time() - (settings.file_ttl_hours * 3600 + 500)
+            __import__("os").utime(extra_pdf, (old_ts, old_ts))
+
+            stats = await cleanup_expired_files(settings)
+            assert stats["attachments"] == 2
+            assert stats["digests_generated"] >= 2
+            assert not extra_pdf.exists()
+
+            # Both original PDF digest AND auto-created image + stale PDF digests must exist persistently!
+            digests_dir = settings.workspace_dir / user_id / "digests"
+            digest_files = sorted(p.name for p in digests_dir.glob("*.md"))
+            assert any(name.startswith("pdf_quarterly_notes_") for name in digest_files)
+            assert any(name.startswith("img_circuit_board_") for name in digest_files)
+            assert any(name.startswith("pdf_stale_notes") for name in digest_files)
+
+            img_digest = next(digests_dir.glob("img_circuit_board_*.md")).read_text(encoding="utf-8")
+            assert "10k ohm pull-up resistor" in img_digest
+
+            # Memory recall retains digested knowledge after binary deletion
+            mems = await client.get("/api/memory", params={"q": "circuit"})
+            assert mems.status_code == 200
+            assert any("circuit_board" in m["mem_key"] for m in mems.json()["memories"])
+
+            # Download persistent digest cleanly
+            dl = await client.get(f"/api/workspace/download?path={up_data['digest_rel_path']}")
+            assert dl.status_code == 200
+            assert "Quarterly Report" in dl.text
+
+
+@pytest.mark.asyncio
+async def test_drawsvg_video_tool_renders_animated_svg_in_sandbox(tmp_path: Path) -> None:
+    import importlib.util
+    import shutil
+    from app.policy import evaluate_tool_policy
+    from app.tools import ToolContext, execute_tool
+
+    decision = evaluate_tool_policy("render_drawsvg_video", {"title": "Orbit"})
+    assert decision.tier == 2 and not decision.blocked and not decision.requires_approval
+
+    if not shutil.which("bwrap") or importlib.util.find_spec("drawsvg") is None:
+        pytest.skip("bwrap or drawsvg not installed on host test environment")
+
+    settings = make_test_settings(tmp_path, nvidia_key="nvapi-mock")
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            boot = await client.post("/api/auth/bootstrap", json={"username": "owner", "password": "StrongPassword123!"})
+            user_id = boot.json()["user"]["id"]
+            ctx = ToolContext(settings=settings, http_client=app.state.http_client, user_id=user_id, conversation_id="", task_id="")
+
+            py_code = """
+d = draw.Drawing(360, 220, origin='center')
+d.append(draw.Rectangle(-180, -110, 360, 220, fill='#0e131b'))
+c = draw.Circle(-90, 0, 18, fill='#34d399')
+c.append_anim(draw.Animate('cx', '2s', '-90;90;-90', repeatCount='indefinite'))
+d.append(c)
+"""
+            out_text, art = await execute_tool(
+                ctx,
+                "render_drawsvg_video",
+                {"title": "Moving Node", "filename": "moving_node", "python_code": py_code},
+            )
+            assert art is not None, out_text
+            assert art["filename"] == "moving_node.svg"
+            assert "```svg" in out_text
+            assert "<animate" in out_text
+            dl = await client.get(art["download_url"])
+            assert dl.status_code == 200
+            assert "<animate" in dl.text

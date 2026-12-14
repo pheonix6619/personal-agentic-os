@@ -74,15 +74,40 @@ def _build_outbound_messages(
                 parts.append({"type": "text", "text": text})
             omitted = 0
             for att in msg_atts:
+                mime = (att.get("mime_type") or "").lower()
+                att_name = att.get("filename") or "attachment"
                 nim_file = att.get("nim_compressed_path")
-                if remaining_image_slots > 0 and nim_file and Path(nim_file).is_file():
+                if mime == "application/pdf":
+                    digest_txt = ""
+                    if nim_file and Path(nim_file).is_file():
+                        digest_txt = Path(nim_file).read_text(encoding="utf-8", errors="replace")[:4500]
+                    if digest_txt:
+                        parts.append(
+                            {
+                                "type": "text",
+                                "text": f"[Attached PDF Digest: {att_name}]\n{digest_txt}",
+                            }
+                        )
+                    else:
+                        parts.append({"type": "text", "text": f"[Attached PDF: {att_name} (text unavailable)]"})
+                elif remaining_image_slots > 0 and nim_file and Path(nim_file).is_file():
                     data_uri = encode_nim_data_uri(Path(nim_file))
                     payload_kb += max(1, len(data_uri) // 1024)
                     parts.append({"type": "image_url", "image_url": {"url": data_uri}})
                     remaining_image_slots -= 1
                     has_images = True
                 else:
-                    omitted += 1
+                    digest_file = att.get("digest_path")
+                    if digest_file and Path(digest_file).is_file():
+                        digest_txt = Path(digest_file).read_text(encoding="utf-8", errors="replace")[:3000]
+                        parts.append(
+                            {
+                                "type": "text",
+                                "text": f"[Saved Image Digest ({att_name})]:\n{digest_txt}",
+                            }
+                        )
+                    else:
+                        omitted += 1
             if omitted > 0:
                 parts.append(
                     {

@@ -26,6 +26,16 @@ class ImageCompressor @Inject constructor(
     suspend fun compressForNim(uri: Uri, targetMaxBytes: Int = 160 * 1024): CompressedUploadImage =
         withContext(Dispatchers.IO) {
             val filename = resolveFilename(uri)
+            val mimeType = context.contentResolver.getType(uri).orEmpty().lowercase()
+            if (mimeType == "application/pdf" || filename.endsWith(".pdf", ignoreCase = true)) {
+                val pdfBytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.readBytes()
+                } ?: error("Unable to read selected PDF")
+                require(pdfBytes.isNotEmpty()) { "Selected PDF is empty" }
+                require(pdfBytes.size <= 18 * 1024 * 1024) { "PDF exceeds 18 MB limit" }
+                val pdfName = if (filename.endsWith(".pdf", ignoreCase = true)) filename else "$filename.pdf"
+                return@withContext CompressedUploadImage(pdfName, pdfBytes)
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, bounds)

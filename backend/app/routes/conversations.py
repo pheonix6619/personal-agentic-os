@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
 from ..db import get_db
+from ..doc_digest import distill_image_to_markdown, find_existing_digest_for_attachment
 from ..gateway import stream_nim_chat
 from ..memory import (
     _needs_core_profile,
@@ -52,6 +53,10 @@ _SOLUTION_EXPLICIT_RE = re.compile(
 )
 _QUIZ_INTENT_RE = re.compile(
     r"\b(quiz|mcq|multiple[- ]choice|test\s+me|practice\s+questions|ask\s+me\s+.*\bquestions|choose\s+an\s+option|poll\s+me)\b",
+    re.IGNORECASE,
+)
+_VIDEO_ANIM_INTENT_RE = re.compile(
+    r"\b(animat(?:e|ed|ion)|video|motion\s+diagram|timeline\s+animation|moving\s+visual|drawsvg|keyframe|explain\s+visually)\b",
     re.IGNORECASE,
 )
 
@@ -412,7 +417,7 @@ async def stream_message(
 
         async with conn.execute(
             """
-            SELECT id, message_id, nim_compressed_path, mime_type
+            SELECT id, message_id, filename, width, height, nim_compressed_path, mime_type
             FROM attachments
             WHERE conversation_id = ? AND user_id = ? AND message_id IS NOT NULL
             ORDER BY created_at ASC
@@ -421,7 +426,16 @@ async def stream_message(
         ) as cur:
             atts_by_msg: dict[str, list[dict[str, Any]]] = {}
             for a in await cur.fetchall():
-                atts_by_msg.setdefault(a["message_id"], []).append(dict(a))
+                item = dict(a)
+                digest_p = find_existing_digest_for_attachment(settings, user.user_id, item["id"])
+                item["digest_path"] = str(digest_p) if digest_p else ""
+                atts_by_msg.setdefault(a["message_id"], []).append(item)
+
+        current_turn_images = [
+            att
+            for att in atts_by_msg.get(user_msg_id, [])
+            if (att.get("mime_type") or "").lower().startswith("image/")
+        ]
 
     http_client = request.app.state.http_client
     user_ext = await load_user_extensions(settings, user.user_id)
@@ -435,9 +449,11 @@ async def stream_message(
     has_recent_html_viz = any("```html" in (h.get("content_text") or "").lower() or "```svg" in (h.get("content_text") or "").lower() for h in history_rows[-4:])
     prompt_lower = prompt_text_for_memory or ""
     needs_chart_plot = bool(_CHART_PLOT_INTENT_RE.search(prompt_lower))
+    needs_video_anim = bool(_VIDEO_ANIM_INTENT_RE.search(prompt_lower))
     needs_problem_approach = bool(_PROBLEM_APPROACH_RE.search(prompt_lower)) and not bool(_SOLUTION_EXPLICIT_RE.search(prompt_lower))
     needs_visual_hint = bool(
         needs_chart_plot
+        or needs_video_anim
         or _VISUAL_INTENT_RE.search(prompt_lower)
         or (
             has_recent_html_viz
@@ -468,7 +484,14 @@ async def stream_message(
         hint_parts.append(
             "Formatting rule: output tabular or comparison data as a clean GitHub-Flavored Markdown table (| Col 1 | Col 2 |) rather than LaTeX tabular or plain bullet lists."
         )
-    if needs_chart_plot:
+    if needs_video_anim:
+        hint_parts.append(
+            "Animated Video/Motion Rule: When asked to animate, draw motion, or explain visually like a video, "
+            "emit ONE self-contained animated ```svg (viewBox=\"0 0 360 240\") using smooth SVG SMIL (<animate>, <animateTransform>, <animateMotion>) and pure CSS @keyframes, "
+            "with timeline phase indicators, high-contrast shapes on dark #0e131b, NO <script> tags, and short mobile labels. "
+            "Note: In Agent Mode, tool `render_drawsvg_video` executes real Python `cduck/drawsvg` code for parametric vector videos."
+        )
+    elif needs_chart_plot:
         hint_parts.append(
             "Graphical Chart Rule: The user requested a graphical chart, plot, or visual output. "
             "Do NOT represent a chart using text cards inside aos-slides! "
@@ -481,6 +504,11 @@ async def stream_message(
             "Visualizer Rule: when illustrating step-by-step states, constraints, or flows on a mobile portrait screen (~360dp wide), emit ONE fenced ```aos-slides JSON deck with 2-5 concise steps and short card labels: "
             "{\"id\":\"s1\",\"title\":\"...\",\"slides\":[{\"step\":1,\"title\":\"...\",\"caption\":\"...\",\"code_line\":\"...\",\"highlight_badge\":\"...\",\"nodes\":[{\"id\":\"n1\",\"label\":\"...\",\"state\":\"active|waiting|locked|done\",\"detail\":\"...\"}]}]}. "
             "Otherwise, for static diagrams, emit ONE compact ```html or ```svg block (<120 lines, pure CSS @keyframes, NO <script> tags, NO inline onclick= handlers)."
+        )
+    if current_turn_images:
+        hint_parts.append(
+            "Deep Visual Understanding Rule: The user attached image(s) whose binaries auto-expire later while your summary is archived to persistent Markdown memory. "
+            "In THIS single pass, deeply extract and clearly organize: all visible text/labels verbatim, numeric values/units, formulas/code, diagram layout & spatial relationships, and directly answer the user's question."
         )
     if needs_problem_approach:
         hint_parts.append(
@@ -582,21 +610,50 @@ async def stream_message(
                 except StopAsyncIteration:
                     break
                 yield _format_sse(ev["event"], ev["data"])
-                if ev["event"] == "done" and should_extract:
-                    recent_ctx = "\n".join(
-                        f"{h.get('role', 'user')}: {(h.get('content_text') or '')[:240]}"
-                        for h in history_rows[-4:]
-                    )
-                    asyncio.create_task(
-                        extract_and_store_memories_async(
-                            settings=settings,
-                            client=http_client,
-                            user_id=user.user_id,
-                            conversation_id=conv_id,
-                            user_text=prompt_text_for_memory,
-                            recent_context=recent_ctx,
+                if ev["event"] == "done":
+                    if should_extract:
+                        recent_ctx = "\n".join(
+                            f"{h.get('role', 'user')}: {(h.get('content_text') or '')[:240]}"
+                            for h in history_rows[-4:]
                         )
-                    )
+                        asyncio.create_task(
+                            extract_and_store_memories_async(
+                                settings=settings,
+                                client=http_client,
+                                user_id=user.user_id,
+                                conversation_id=conv_id,
+                                user_text=prompt_text_for_memory,
+                                recent_context=recent_ctx,
+                            )
+                        )
+                    if current_turn_images:
+                        async def _persist_image_digests() -> None:
+                            try:
+                                async with get_db(settings.db_path) as dconn:
+                                    async with dconn.execute(
+                                        "SELECT content_text FROM messages WHERE id = ?",
+                                        (assistant_msg_id,),
+                                    ) as mcur:
+                                        arow = await mcur.fetchone()
+                                understanding = (arow["content_text"] if arow else "") or ""
+                                if not understanding.strip():
+                                    return
+                                for img_att in current_turn_images:
+                                    await distill_image_to_markdown(
+                                        settings=settings,
+                                        user_id=user.user_id,
+                                        attachment_id=img_att["id"],
+                                        filename=img_att.get("filename") or "image.jpg",
+                                        width=int(img_att.get("width") or 0),
+                                        height=int(img_att.get("height") or 0),
+                                        prompt_text=prompt_text_for_memory,
+                                        model_understanding=understanding,
+                                        source_conversation_id=conv_id,
+                                    )
+                            except Exception:
+                                pass
+
+                        asyncio.create_task(_persist_image_digests())
                 next_task = asyncio.create_task(upstream_iter.__anext__())
         except Exception as exc:
             yield _format_sse(

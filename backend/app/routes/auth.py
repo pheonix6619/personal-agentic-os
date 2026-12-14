@@ -351,13 +351,32 @@ async def logout(
 
 @router.get("/me")
 async def me(
+    request: Request,
+    response: Response,
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Return current authenticated user profile, recovery-code status, masked API key status, and CSRF token."""
+    """Return current user profile, API key status, and CSRF token, renewing aging sessions."""
+    now_ts = int(time.time())
     async with get_db(settings.db_path) as conn:
         async with conn.execute("SELECT recovery_code_hash FROM users WHERE id = ?", (user.user_id,)) as cur:
             row = await cur.fetchone()
+        async with conn.execute("SELECT expires_at FROM sessions WHERE id = ?", (user.session_id,)) as cur:
+            sess_row = await cur.fetchone()
+        if sess_row and int(sess_row["expires_at"]) - now_ts < max(3600, settings.session_ttl_seconds // 2):
+            new_exp = now_ts + settings.session_ttl_seconds
+            await conn.execute("UPDATE sessions SET expires_at = ? WHERE id = ?", (new_exp, user.session_id))
+            await conn.commit()
+            cookie_val = request.cookies.get(settings.session_cookie_name) or sign_session_id(user.session_id, settings)
+            response.set_cookie(
+                key=settings.session_cookie_name,
+                value=cookie_val,
+                httponly=True,
+                secure=settings.cookie_secure,
+                samesite="lax",
+                max_age=settings.session_ttl_seconds,
+                path="/",
+            )
         key_summary = await _fetch_user_key_summary(conn, user.user_id, settings)
     return {
         "user": {

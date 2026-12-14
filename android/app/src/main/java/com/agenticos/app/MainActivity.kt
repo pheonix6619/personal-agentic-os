@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -24,12 +25,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.ThemeMode
+import com.agenticos.app.domain.usecase.ManageProfileSecurityUseCase
 import com.agenticos.app.domain.usecase.PreferencesAndExtensionsUseCase
 import com.agenticos.app.ui.components.AosSplashOverlay
 import com.agenticos.app.ui.components.AppUpdateViewModel
 import com.agenticos.app.ui.components.OtaUpgradePromptDialog
 import com.agenticos.app.ui.components.rememberReducedMotion
 import com.agenticos.app.ui.navigation.AosNavGraph
+import com.agenticos.app.ui.navigation.AosRoutes
 import com.agenticos.app.ui.theme.AtelierTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -39,6 +42,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var prefsUseCase: PreferencesAndExtensionsUseCase
+
+    @Inject
+    lateinit var profileSecurityUseCase: ManageProfileSecurityUseCase
 
     private var sharedTextState by mutableStateOf<String?>(null)
     private var sharedImagesState by mutableStateOf<List<Uri>>(emptyList())
@@ -75,6 +81,9 @@ class MainActivity : ComponentActivity() {
 
             val windowSize = calculateWindowSizeClass(this)
             val reducedMotion = rememberReducedMotion(prefs.reducedMotionOverride)
+            val initialRoute = remember {
+                if (profileSecurityUseCase.hasSavedSession()) AosRoutes.WORKSPACE else AosRoutes.AUTH
+            }
 
             AtelierTheme(
                 themeMode = prefs.themeMode,
@@ -84,6 +93,7 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AosNavGraph(
                         widthSizeClass = windowSize.widthSizeClass,
+                        initialStartDestination = initialRoute,
                         sharedText = sharedTextState,
                         sharedImages = sharedImagesState,
                         onConsumeShares = {

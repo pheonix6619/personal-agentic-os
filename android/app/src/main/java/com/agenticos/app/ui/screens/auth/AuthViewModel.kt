@@ -53,6 +53,15 @@ class AuthViewModel @Inject constructor(
             is AuthUiEvent.PasswordChanged -> _state.update { it.copy(password = event.value, errorMessage = null) }
             is AuthUiEvent.RecoveryCodeChanged -> _state.update { it.copy(recoveryCode = event.value, errorMessage = null) }
             AuthUiEvent.TogglePasswordVisibility -> _state.update { it.copy(passwordVisible = !it.passwordVisible) }
+            AuthUiEvent.ToggleRememberCredentials -> _state.update { it.copy(rememberCredentials = !it.rememberCredentials) }
+            AuthUiEvent.ToggleResetOption -> _state.update {
+                val show = !it.showResetOption
+                it.copy(
+                    showResetOption = show,
+                    activeTab = if (show) AuthTab.RESET else AuthTab.SIGN_IN,
+                    errorMessage = null,
+                )
+            }
             AuthUiEvent.CycleThemeMode -> cycleTheme()
             AuthUiEvent.Submit -> submitForm()
             AuthUiEvent.ContinueAfterRecoveryNotice -> {
@@ -67,6 +76,25 @@ class AuthViewModel @Inject constructor(
             try {
                 val prefs = preferencesUseCase.observePreferences().first()
                 _state.update { it.copy(serverUrl = prefs.serverUrl, themeMode = prefs.themeMode) }
+
+                if (getBootstrapState.hasSavedSession()) {
+                    _effects.send(AuthUiEffect.NavigateToWorkspace)
+                    return@launch
+                }
+
+                val savedCreds = getBootstrapState.readRememberedCredentials()
+                val rememberEnabled = getBootstrapState.isRememberCredentialsEnabled()
+                if (savedCreds != null) {
+                    _state.update {
+                        it.copy(
+                            username = savedCreds.first,
+                            password = savedCreds.second,
+                            rememberCredentials = rememberEnabled,
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(rememberCredentials = rememberEnabled) }
+                }
 
                 probeServerInternal(prefs.serverUrl)
                 val (status, existingUser) = getBootstrapState()
@@ -88,7 +116,7 @@ class AuthViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         isBootstrapping = false,
-                        serverExpanded = true,
+                        serverExpanded = false,
                         connectionState = ConnectionProbeState.UNAVAILABLE,
                         errorMessage = err.message ?: "Unable to reach server",
                     )
@@ -159,7 +187,7 @@ class AuthViewModel @Inject constructor(
                 checkHealth(current.serverUrl)
                 when (current.activeTab) {
                     AuthTab.SIGN_IN -> {
-                        signIn(current.username, current.password)
+                        signIn(current.username, current.password, current.rememberCredentials)
                         _effects.send(AuthUiEffect.NavigateToWorkspace)
                     }
                     AuthTab.SIGN_UP -> {
@@ -167,6 +195,7 @@ class AuthViewModel @Inject constructor(
                             username = current.username,
                             password = current.password,
                             isBootstrap = !current.serverInitialized,
+                            rememberCredentials = current.rememberCredentials,
                         )
                         val recovery = outcome.recoveryCode
                         if (!recovery.isNullOrBlank()) {
@@ -176,7 +205,12 @@ class AuthViewModel @Inject constructor(
                         _effects.send(AuthUiEffect.NavigateToWorkspace)
                     }
                     AuthTab.RESET -> {
-                        val nextCode = resetPassword(current.username, current.recoveryCode, current.password)
+                        val nextCode = resetPassword(
+                            current.username,
+                            current.recoveryCode,
+                            current.password,
+                            current.rememberCredentials,
+                        )
                         _state.update {
                             it.copy(
                                 isSubmitting = false,

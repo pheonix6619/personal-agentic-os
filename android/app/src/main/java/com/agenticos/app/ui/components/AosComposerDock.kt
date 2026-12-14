@@ -19,8 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +62,7 @@ fun AosComposerDock(
     onToggleAgentMode: () -> Unit,
     onCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
+    onAttachPdfClick: () -> Unit = {},
     onRemoveImage: (String) -> Unit,
     onClearQuizAttachment: () -> Unit,
     onSend: () -> Unit,
@@ -126,29 +129,66 @@ fun AosComposerDock(
                     }
 
                     pendingImages.forEach { img ->
-                        Box(modifier = Modifier.size(52.dp)) {
-                            AsyncImage(
-                                model = img.localUri ?: img.url,
-                                contentDescription = img.filename,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.85f))
-                                    .clickable { onRemoveImage(img.id) },
-                                contentAlignment = Alignment.Center,
+                        if (img.mimeType.equals("application/pdf", ignoreCase = true) || img.filename.endsWith(".pdf", true)) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = stringResource(R.string.action_remove),
-                                    modifier = Modifier.size(12.dp),
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Description,
+                                        contentDescription = null,
+                                        tint = semantic.signal,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = img.filename,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    IconButton(
+                                        onClick = { onRemoveImage(img.id) },
+                                        modifier = Modifier.size(24.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = stringResource(R.string.action_remove),
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Box(modifier = Modifier.size(52.dp)) {
+                                AsyncImage(
+                                    model = img.localUri ?: img.url,
+                                    contentDescription = img.filename,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.85f))
+                                        .clickable { onRemoveImage(img.id) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.action_remove),
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -266,6 +306,18 @@ fun AosComposerDock(
                                 tint = if (supportsVision) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+
+                    IconButton(
+                        onClick = onAttachPdfClick,
+                        enabled = !isUploadingImage && !isStreaming,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = stringResource(R.string.cd_attach_pdf),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
 

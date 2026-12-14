@@ -211,40 +211,86 @@ class WorkspaceViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val prefs = prefsAndExtensions.observePreferences().first()
+                val cachedUser = profileSecurity.readCachedUserProfile()
                 _state.update {
                     it.copy(
                         preferences = prefs,
                         selectedModelId = prefs.selectedModelId.ifBlank { "auto" },
                         agentMode = prefs.agentModeEnabled,
-                    )
-                }
-
-                val user = profileSecurity.fetchMe()
-                if (user == null) {
-                    _effects.send(WorkspaceUiEffect.NavigateToAuth)
-                    return@launch
-                }
-                _state.update {
-                    it.copy(
-                        currentUser = user,
-                        showTutorialDialog = !prefs.tutorialCompleted,
+                        currentUser = cachedUser ?: it.currentUser,
+                        showTutorialDialog = cachedUser != null && !prefs.tutorialCompleted,
                         tutorialInitialStep = 0,
                     )
                 }
 
-                refreshModels()
-                val convs = conversationCatalog.syncList()
-                _state.update { it.copy(conversations = convs) }
-                if (convs.isNotEmpty() && _state.value.activeConversation == null) {
-                    selectConversation(convs.first().id)
+                // Hydrate cached conversations immediately so offline launch renders history right away.
+                val cachedConvs = _state.value.conversations
+                if (cachedConvs.isNotEmpty() && _state.value.activeConversation == null) {
+                    selectConversation(cachedConvs.first().id)
                 }
-                refreshMemories()
-                refreshFiles()
-                startPeriodicModelPing()
+
+                var isOffline = false
+                val liveUser = try {
+                    profileSecurity.fetchMe()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (err: Exception) {
+                    isOffline = true
+                    null
+                }
+
+                val resolvedUser = when {
+                    liveUser != null -> liveUser
+                    !isOffline -> {
+                        // Server explicitly returned 401 -> try silent credential re-login if remembered.
+                        val reAuthed = profileSecurity.trySilentReLogin()
+                        if (reAuthed == null) {
+                            _effects.send(WorkspaceUiEffect.NavigateToAuth)
+                            return@launch
+                        }
+                        reAuthed
+                    }
+                    else -> {
+                        if (cachedUser == null && !profileSecurity.hasSavedSession()) {
+                            _effects.send(WorkspaceUiEffect.NavigateToAuth)
+                            return@launch
+                        }
+                        _effects.trySend(WorkspaceUiEffect.ShowSnackbar("Offline mode — showing saved chats"))
+                        cachedUser
+                    }
+                }
+
+                if (resolvedUser != null) {
+                    _state.update {
+                        it.copy(
+                            currentUser = resolvedUser,
+                            showTutorialDialog = !prefs.tutorialCompleted,
+                            tutorialInitialStep = 0,
+                        )
+                    }
+                }
+
+                if (!isOffline) {
+                    runCatching { refreshModels() }
+                    val synced = runCatching { conversationCatalog.syncList() }.getOrNull()
+                    if (synced != null) {
+                        _state.update { it.copy(conversations = synced) }
+                        if (synced.isNotEmpty() && _state.value.activeConversation == null) {
+                            selectConversation(synced.first().id)
+                        }
+                    }
+                    runCatching { refreshMemories() }
+                    runCatching { refreshFiles() }
+                    startPeriodicModelPing()
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (err: Exception) {
-                _state.update { it.copy(errorPopupMessage = err.message ?: "Failed to load workspace") }
+                if (_state.value.conversations.isEmpty()) {
+                    _state.update { it.copy(errorPopupMessage = err.message ?: "Failed to load workspace") }
+                } else {
+                    _effects.trySend(WorkspaceUiEffect.ShowSnackbar(err.message ?: "Offline mode — showing saved chats"))
+                }
             }
         }
     }

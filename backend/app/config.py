@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     # Security & Auth
     secret_key: str = Field(default="dev-insecure-change-me-32-bytes-minimum!!")
     session_cookie_name: str = "aos_session"
-    session_ttl_seconds: int = 60 * 60 * 24 * 7  # 7 days
+    session_ttl_seconds: int = 60 * 60 * 24 * 180  # 180 days with sliding renewal
     cookie_secure: bool = False  # True behind HTTPS Caddy/Nginx in production
     allow_registration: bool = True
 

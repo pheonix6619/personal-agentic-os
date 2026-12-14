@@ -34,9 +34,10 @@ async def list_workspace_files(
         if ".git" in rel_parts:
             continue
         rel = "/".join(rel_parts)
+        is_persistent_digest = bool(rel_parts and rel_parts[0] == "digests")
         st = path.stat()
         exp_ts = int(st.st_mtime) + ttl_seconds
-        if exp_ts <= now_ts:
+        if not is_persistent_digest and exp_ts <= now_ts:
             continue
         mime, _ = mimetypes.guess_type(path.name)
         items.append(
@@ -47,7 +48,7 @@ async def list_workspace_files(
                 "mime_type": mime or "application/octet-stream",
                 "is_image": path.suffix.lower() in _IMAGE_EXTS,
                 "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
-                "expires_at": datetime.fromtimestamp(exp_ts, tz=timezone.utc).isoformat(),
+                "expires_at": "persistent" if is_persistent_digest else datetime.fromtimestamp(exp_ts, tz=timezone.utc).isoformat(),
                 "download_url": f"/api/workspace/download?path={quote(rel, safe='/')}",
             }
         )
@@ -67,13 +68,15 @@ async def download_workspace_file(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
-    if ".git" in target.relative_to(user_workspace_root(settings, user.user_id)).parts:
+    rel_parts = target.relative_to(user_workspace_root(settings, user.user_id)).parts
+    if ".git" in rel_parts:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access to .git internals denied")
     if not target.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace file not found")
 
+    is_persistent_digest = bool(rel_parts and rel_parts[0] == "digests")
     ttl_seconds = max(3600, int(settings.file_ttl_hours) * 3600)
-    if int(target.stat().st_mtime) + ttl_seconds <= int(time.time()):
+    if not is_persistent_digest and int(target.stat().st_mtime) + ttl_seconds <= int(time.time()):
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="Workspace file expired")
 
     mime, _ = mimetypes.guess_type(target.name)

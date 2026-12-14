@@ -60,9 +60,34 @@ class AuthRepositoryImpl @Inject constructor(
                 csrfInterceptor.setToken(csrf)
                 preferencesStore.saveCsrfToken(csrf)
             }
-            dto.user?.toDomain()
+            dto.user?.toDomain()?.also { preferencesStore.saveCachedUserProfile(it) }
         } catch (err: ApiHttpException) {
             if (err.code == 401) null else throw err
+        }
+    }
+
+    override fun hasSavedSessionSync(): Boolean = preferencesStore.hasSavedSessionSync()
+
+    override suspend fun readCachedUserProfile(): UserProfile? = preferencesStore.readCachedUserProfile()
+
+    override suspend fun saveRememberedCredentials(username: String, password: String, remember: Boolean) {
+        preferencesStore.saveLoginCredentials(username, password, remember)
+    }
+
+    override suspend fun readRememberedCredentials(): Pair<String, String>? =
+        preferencesStore.readSavedCredentials()
+
+    override suspend fun isRememberCredentialsEnabled(): Boolean =
+        preferencesStore.isRememberCredentialsEnabled()
+
+    override suspend fun trySilentReLogin(): UserProfile? {
+        val creds = preferencesStore.readSavedCredentials() ?: return null
+        return try {
+            login(creds.first, creds.second).user
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -77,7 +102,9 @@ class AuthRepositoryImpl @Inject constructor(
             AuthActionResponseDto.serializer(),
         )
         persistCsrf(dto.csrfToken)
-        return AuthSessionOutcome(dto.user.toDomain(), dto.csrfToken, dto.recoveryCode)
+        val user = dto.user.toDomain()
+        preferencesStore.saveCachedUserProfile(user)
+        return AuthSessionOutcome(user, dto.csrfToken, dto.recoveryCode)
     }
 
     override suspend fun register(
@@ -96,7 +123,9 @@ class AuthRepositoryImpl @Inject constructor(
             AuthActionResponseDto.serializer(),
         )
         persistCsrf(dto.csrfToken)
-        return AuthSessionOutcome(dto.user.toDomain(), dto.csrfToken, dto.recoveryCode)
+        val user = dto.user.toDomain()
+        preferencesStore.saveCachedUserProfile(user)
+        return AuthSessionOutcome(user, dto.csrfToken, dto.recoveryCode)
     }
 
     override suspend fun resetPassword(
@@ -133,7 +162,17 @@ class AuthRepositoryImpl @Inject constructor(
             json.encodeToString(payload),
             AuthActionResponseDto.serializer(),
         )
-        return dto.user.toDomain()
+        val updated = dto.user.toDomain()
+        preferencesStore.saveCachedUserProfile(updated)
+        if (preferencesStore.isRememberCredentialsEnabled()) {
+            val oldCreds = preferencesStore.readSavedCredentials()
+            val effectiveUser = newUsername ?: oldCreds?.first ?: updated.username
+            val effectivePass = newPassword ?: currentPassword
+            if (effectiveUser.isNotBlank() && effectivePass.isNotBlank()) {
+                preferencesStore.saveLoginCredentials(effectiveUser, effectivePass, remember = true)
+            }
+        }
+        return updated
     }
 
     override suspend fun saveNvidiaApiKey(apiKey: String, validateKey: Boolean): UserProfile {

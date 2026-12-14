@@ -26,6 +26,12 @@ interface AuthRepository {
     suspend fun fetchHealth(overrideBaseUrl: String? = null): ServerHealth
     suspend fun fetchAuthStatus(): AuthStatus
     suspend fun fetchCurrentUser(): UserProfile?
+    fun hasSavedSessionSync(): Boolean
+    suspend fun readCachedUserProfile(): UserProfile?
+    suspend fun saveRememberedCredentials(username: String, password: String, remember: Boolean)
+    suspend fun readRememberedCredentials(): Pair<String, String>?
+    suspend fun isRememberCredentialsEnabled(): Boolean
+    suspend fun trySilentReLogin(): UserProfile?
     suspend fun login(username: String, password: String): AuthSessionOutcome
     suspend fun register(username: String, password: String, isBootstrap: Boolean): AuthSessionOutcome
     suspend fun resetPassword(username: String, recoveryCode: String, newPassword: String): String

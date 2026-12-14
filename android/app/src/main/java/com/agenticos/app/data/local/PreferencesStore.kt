@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.ThemeMode
+import com.agenticos.app.domain.model.UserProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -38,6 +39,15 @@ class PreferencesStore @Inject constructor(
         val tutorialCompleted = booleanPreferencesKey("tutorial_completed_v13")
         val encryptedSessionCookie = stringPreferencesKey("enc_session_cookie")
         val encryptedCsrfToken = stringPreferencesKey("enc_csrf_token")
+        val encryptedSavedUsername = stringPreferencesKey("enc_saved_username")
+        val encryptedSavedPassword = stringPreferencesKey("enc_saved_password")
+        val rememberCredentials = booleanPreferencesKey("remember_credentials_v1")
+        val cachedUserId = stringPreferencesKey("cached_user_id_v1")
+        val cachedUsername = stringPreferencesKey("cached_username_v1")
+        val cachedUserRole = stringPreferencesKey("cached_user_role_v1")
+        val cachedUserHasKey = booleanPreferencesKey("cached_user_has_key_v1")
+        val cachedUserKeyMasked = stringPreferencesKey("cached_user_key_masked_v1")
+        val cachedUserKeyPrefix = stringPreferencesKey("cached_user_key_prefix_v1")
     }
 
     val defaultServerUrl = BuildConfig.DEFAULT_SERVER_URL
@@ -109,6 +119,75 @@ class PreferencesStore @Inject constructor(
         context.aosDataStore.edit {
             it.remove(Keys.encryptedSessionCookie)
             it.remove(Keys.encryptedCsrfToken)
+            it.remove(Keys.cachedUserId)
+            it.remove(Keys.cachedUsername)
+            it.remove(Keys.cachedUserRole)
+            it.remove(Keys.cachedUserHasKey)
+            it.remove(Keys.cachedUserKeyMasked)
+            it.remove(Keys.cachedUserKeyPrefix)
         }
+    }
+
+    fun hasSavedSessionSync(): Boolean = runBlocking {
+        val prefs = context.aosDataStore.data.first()
+        val hasCookie = crypto.decrypt(prefs[Keys.encryptedSessionCookie].orEmpty()).isNotBlank()
+        if (hasCookie) return@runBlocking true
+        val remember = prefs[Keys.rememberCredentials] ?: true
+        if (!remember) return@runBlocking false
+        val user = crypto.decrypt(prefs[Keys.encryptedSavedUsername].orEmpty())
+        val pass = crypto.decrypt(prefs[Keys.encryptedSavedPassword].orEmpty())
+        user.isNotBlank() && pass.isNotBlank()
+    }
+
+    suspend fun saveLoginCredentials(username: String, password: String, remember: Boolean) {
+        context.aosDataStore.edit {
+            it[Keys.rememberCredentials] = remember
+            if (remember && username.isNotBlank() && password.isNotBlank()) {
+                it[Keys.encryptedSavedUsername] = crypto.encrypt(username.trim())
+                it[Keys.encryptedSavedPassword] = crypto.encrypt(password)
+            } else if (!remember) {
+                it.remove(Keys.encryptedSavedUsername)
+                it.remove(Keys.encryptedSavedPassword)
+            }
+        }
+    }
+
+    suspend fun readSavedCredentials(): Pair<String, String>? {
+        val prefs = context.aosDataStore.data.first()
+        val remember = prefs[Keys.rememberCredentials] ?: true
+        if (!remember) return null
+        val user = crypto.decrypt(prefs[Keys.encryptedSavedUsername].orEmpty())
+        val pass = crypto.decrypt(prefs[Keys.encryptedSavedPassword].orEmpty())
+        return if (user.isNotBlank() && pass.isNotBlank()) user to pass else null
+    }
+
+    suspend fun isRememberCredentialsEnabled(): Boolean =
+        context.aosDataStore.data.first()[Keys.rememberCredentials] ?: true
+
+    suspend fun saveCachedUserProfile(user: UserProfile) {
+        if (user.id.isBlank() || user.username.isBlank()) return
+        context.aosDataStore.edit {
+            it[Keys.cachedUserId] = user.id
+            it[Keys.cachedUsername] = user.username
+            it[Keys.cachedUserRole] = user.role
+            it[Keys.cachedUserHasKey] = user.hasApiKey
+            it[Keys.cachedUserKeyMasked] = user.apiKeyMasked.orEmpty()
+            it[Keys.cachedUserKeyPrefix] = user.keyHashPrefix.orEmpty()
+        }
+    }
+
+    suspend fun readCachedUserProfile(): UserProfile? {
+        val prefs = context.aosDataStore.data.first()
+        val id = prefs[Keys.cachedUserId].orEmpty()
+        val username = prefs[Keys.cachedUsername].orEmpty()
+        if (id.isBlank() || username.isBlank()) return null
+        return UserProfile(
+            id = id,
+            username = username,
+            role = prefs[Keys.cachedUserRole] ?: "member",
+            hasApiKey = prefs[Keys.cachedUserHasKey] ?: false,
+            apiKeyMasked = prefs[Keys.cachedUserKeyMasked].orEmpty(),
+            keyHashPrefix = prefs[Keys.cachedUserKeyPrefix].orEmpty(),
+        )
     }
 }

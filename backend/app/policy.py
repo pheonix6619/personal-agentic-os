@@ -34,6 +34,7 @@ TOOL_DEFAULT_TIERS: dict[str, int] = {
     "generate_xlsx": TIER_ALLOWED,
     "generate_docx": TIER_ALLOWED,
     "render_html_visual": TIER_ALLOWED,
+    "render_drawsvg_video": TIER_SANDBOX,
     "run_python": TIER_SANDBOX,
     "workspace_delete": TIER_CONFIRM,
     "run_shell": TIER_CONFIRM,

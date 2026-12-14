@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,9 +56,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -218,18 +222,19 @@ fun AuthScreen(
                         if (!state.serverInitialized || state.allowRegistration) {
                             add(AuthTab.SIGN_UP to stringResource(R.string.tab_sign_up))
                         }
-                        if (state.serverInitialized) add(AuthTab.RESET to stringResource(R.string.tab_reset))
                     }
 
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        tabs.forEachIndexed { idx, (tab, label) ->
-                            SegmentedButton(
-                                selected = state.activeTab == tab,
-                                onClick = { onEvent(AuthUiEvent.SelectTab(tab)) },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            ) {
-                                Text(label, maxLines = 1)
+                    if (tabs.size > 1) {
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            tabs.forEachIndexed { idx, (tab, label) ->
+                                SegmentedButton(
+                                    selected = state.activeTab == tab,
+                                    onClick = { onEvent(AuthUiEvent.SelectTab(tab)) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                ) {
+                                    Text(label, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -324,8 +329,13 @@ fun AuthScreen(
                         onValueChange = { onEvent(AuthUiEvent.UsernameChanged(it)) },
                         label = { Text(stringResource(R.string.label_username)) },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Next,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentType = ContentType.Username },
                     )
 
                     if (state.activeTab == AuthTab.RESET) {
@@ -376,8 +386,36 @@ fun AuthScreen(
                                 )
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                contentType = if (state.activeTab == AuthTab.SIGN_UP || state.activeTab == AuthTab.RESET) {
+                                    ContentType.NewPassword
+                                } else {
+                                    ContentType.Password
+                                }
+                            },
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onEvent(AuthUiEvent.ToggleRememberCredentials) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(
+                            checked = state.rememberCredentials,
+                            onCheckedChange = { onEvent(AuthUiEvent.ToggleRememberCredentials) },
+                        )
+                        Text(
+                            text = stringResource(R.string.label_remember_credentials),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
                     if (!state.errorMessage.isNullOrBlank()) {
                         Surface(
@@ -431,6 +469,23 @@ fun AuthScreen(
                                 AuthTab.RESET -> stringResource(R.string.action_reset_password)
                             }
                             Text(buttonLabel, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+
+                    if (state.serverInitialized) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            TextButton(onClick = { onEvent(AuthUiEvent.ToggleResetOption) }) {
+                                Text(
+                                    text = stringResource(
+                                        if (state.activeTab == AuthTab.RESET) R.string.action_back_to_sign_in
+                                        else R.string.action_forgot_recovery
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
 

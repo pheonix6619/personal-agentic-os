@@ -2,7 +2,7 @@
 
 **Personal Agentic OS** is your self-hosted personal AI operating system. It combines a native **Android (Kotlin + Jetpack Compose)** app, a lightweight **FastAPI + SQLite FTS5** backend server, and a **Svelte 5 PWA** web console powered by your own free NVIDIA NIM API key.
 
-- **Current Version:** `v1.3.2` (`versionCode = 6`)
+- **Current Version:** `v1.3.4` (`versionCode = 8`)
 - **Main Author:** Naga Chaithanya kanchanapally (`chaithanyakanchanapally2.0@gmail.com`)
 - **Engineering Partner / Co-Author:** Antigravity (`agy`)
 
@@ -25,9 +25,9 @@
 ```
 Android App (Kotlin + Jetpack Compose + Material 3 + Hilt + Room)
    ├── Launch & Resume Auto-OTA Updater (/api/app/latest -> SHA-256 verify -> PackageInstaller)
-   ├── Auth & Profile (Server URL picker, encrypted session cookie, CSRF, recovery code)
-   ├── Chat & Agent Workspace (Streaming SSE, Camera/Gallery vision uploads, ASD-STE100 prompts)
-   ├── Rich Renderers (Markdown, Fullscreen Tables, KaTeX Math, Sandboxed HTML/SVG, Quizzes, Forms, Slides)
+   ├── Offline-First Auth & Profile (180-day session, Keystore credential save + Autofill, CSRF, hidden recovery toggle)
+   ├── Chat & Agent Workspace (Streaming SSE, Camera/Gallery images + PDF attach, ASD-STE100 prompts)
+   ├── Rich Renderers (Markdown, Tables, KaTeX Math, Animated SVG/HTML Sandbox, Quizzes, Forms, Slides)
    ├── Local Personality Studio (5-layer prompt composer persisted locally on device)
    └── Model Router (Verified free-tier list, Sweep All, Ping Next, least-ping ranking, strict pinning)
           │
@@ -35,8 +35,8 @@ Android App (Kotlin + Jetpack Compose + Material 3 + Hilt + Room)
 FastAPI Single-Worker Server (Uvicorn + uvloop, ~92 MB RAM)
    ├── Multi-User Isolation (Argon2id passwords, HKDF/AES-GCM per-user NIM keys, isolated workspaces)
    ├── Agent Harness (Plan -> Act -> Observe -> Verify, bubblewrap sandbox, Tier-3 HITL approvals)
-   ├── Built-in Tools (workspace CRUD/Git, Python sandbox, web search/fetch, GitHub REST, PDF/XLSX/DOCX, render_html_visual)
-   └── Background Maintenance (48h ephemeral file cleanup, audited owner-only global prompt, OTA host)
+   ├── Built-in Tools (workspace CRUD/Git, Python sandbox, web search/fetch, GitHub REST, PDF/XLSX/DOCX, render_html_visual, render_drawsvg_video via cduck/drawsvg)
+   └── Persistent Knowledge & Cleanup (Image/PDF -> compact .md digests + memory before 48h purge, OTA host)
           │
           ▼
 SQLite WAL + FTS5 (Full-text chat & memory search)

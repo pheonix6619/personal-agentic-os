@@ -204,6 +204,12 @@ fun WorkspaceScreen(
         if (uris.isNotEmpty()) onEvent(WorkspaceUiEvent.AttachImages(uris))
     }
 
+    val pdfPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onEvent(WorkspaceUiEvent.AttachImages(listOf(uri)))
+    }
+
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
@@ -354,6 +360,9 @@ fun WorkspaceScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
                     },
+                    onAttachPdfClick = {
+                        pdfPicker.launch(arrayOf("application/pdf"))
+                    },
                     onRemoveImage = { onEvent(WorkspaceUiEvent.RemovePendingImage(it)) },
                     onClearQuizAttachment = { onEvent(WorkspaceUiEvent.ClearQuizAttachment) },
                     onSend = { onEvent(WorkspaceUiEvent.SendPrompt) },
@@ -458,7 +467,7 @@ fun WorkspaceScreen(
             selectedModelId = state.selectedModelId,
             isLoadingModels = state.isLoadingModels,
             modelsError = state.modelsError,
-            hasPendingImages = state.pendingImages.isNotEmpty(),
+            hasPendingImages = state.pendingImages.any { !it.mimeType.equals("application/pdf", ignoreCase = true) },
             isProbing = state.isProbingModel,
             probeStatus = state.probeStatus,
             onSelectModel = { onEvent(WorkspaceUiEvent.SelectModel(it)) },

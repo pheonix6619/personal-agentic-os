@@ -340,4 +340,20 @@ class ComprehensiveFeatureTests {
         assertFalse(com.agenticos.app.ui.components.OtaUpdateEvaluator.shouldPromptUpgrade(upgrade, 5, 6))
         assertFalse(com.agenticos.app.ui.components.OtaUpdateEvaluator.shouldPromptUpgrade(upgrade.copy(available = false), 5, null))
     }
+
+    @Test
+    fun animatedDrawsvgSvgPreservesSmilAndStripsScripts() {
+        val drawsvgAnimatedSvg = """
+            <svg viewBox="0 0 360 220" onclick="evil()">
+              <script>alert(1)</script>
+              <circle cx="40" cy="110" r="14" fill="#34d399">
+                <animate attributeName="cx" dur="2s" values="40;320;40" repeatCount="indefinite" />
+              </circle>
+            </svg>
+        """.trimIndent()
+        val sanitized = HtmlSvgSanitizer.sanitizeBody(drawsvgAnimatedSvg)
+        assertTrue(sanitized.contains("<animate"))
+        assertFalse(sanitized.contains("<script", ignoreCase = true))
+        assertFalse(sanitized.contains("onclick=", ignoreCase = true))
+    }
 }

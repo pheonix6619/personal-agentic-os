@@ -28,11 +28,12 @@ fun AosNavGraph(
     sharedText: String?,
     sharedImages: List<Uri>,
     onConsumeShares: () -> Unit,
+    initialStartDestination: String = AosRoutes.AUTH,
     navController: NavHostController = rememberNavController(),
 ) {
     NavHost(
         navController = navController,
-        startDestination = AosRoutes.AUTH,
+        startDestination = initialStartDestination,
         enterTransition = { fadeIn(tween(180)) },
         exitTransition = { fadeOut(tween(140)) },
     ) {

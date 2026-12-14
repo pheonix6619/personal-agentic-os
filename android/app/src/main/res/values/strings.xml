@@ -18,7 +18,10 @@
     <string name="status_connected">Connected</string>
     <string name="status_checking">Checking…</string>
     <string name="status_offline">Unavailable</string>
-    <string name="auth_local_note">Session cookie and CSRF token encrypted via Android Keystore.</string>
+    <string name="auth_local_note">Session cookie and credentials stay encrypted via Android Keystore.</string>
+    <string name="label_remember_credentials">Stay signed in &amp; save login on this phone</string>
+    <string name="action_forgot_recovery">Forgot password? Use recovery code</string>
+    <string name="action_back_to_sign_in">Back to Sign In</string>
     <string name="show_server_settings">Server connection</string>
 
     <!-- Workspace & Composer -->
@@ -27,6 +30,7 @@
     <string name="cd_files_sheet">Open files and deliverables</string>
     <string name="cd_camera">Capture photo</string>
     <string name="cd_gallery">Attach image</string>
+    <string name="cd_attach_pdf">Attach PDF document</string>
     <string name="cd_send">Send message</string>
     <string name="cd_stop">Stop streaming</string>
     <string name="mode_agent">Agent</string>

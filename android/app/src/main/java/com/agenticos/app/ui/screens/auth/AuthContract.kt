@@ -29,6 +29,8 @@ data class AuthUiState(
     val password: String = "",
     val recoveryCode: String = "",
     val passwordVisible: Boolean = false,
+    val rememberCredentials: Boolean = true,
+    val showResetOption: Boolean = false,
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
     val generatedRecoveryCode: String? = null,
@@ -44,6 +46,8 @@ sealed interface AuthUiEvent {
     data class PasswordChanged(val value: String) : AuthUiEvent
     data class RecoveryCodeChanged(val value: String) : AuthUiEvent
     data object TogglePasswordVisibility : AuthUiEvent
+    data object ToggleRememberCredentials : AuthUiEvent
+    data object ToggleResetOption : AuthUiEvent
     data object CycleThemeMode : AuthUiEvent
     data object Submit : AuthUiEvent
     data object ContinueAfterRecoveryNotice : AuthUiEvent

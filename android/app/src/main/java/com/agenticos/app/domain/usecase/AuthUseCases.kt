@@ -27,6 +27,10 @@ class CheckServerHealthUseCase @Inject constructor(
 class GetAuthBootstrapStateUseCase @Inject constructor(
     private val authRepository: AuthRepository,
 ) {
+    fun hasSavedSession(): Boolean = authRepository.hasSavedSessionSync()
+    suspend fun readRememberedCredentials(): Pair<String, String>? = authRepository.readRememberedCredentials()
+    suspend fun isRememberCredentialsEnabled(): Boolean = authRepository.isRememberCredentialsEnabled()
+
     suspend operator fun invoke(): Pair<AuthStatus, UserProfile?> {
         val authStatus = authRepository.fetchAuthStatus()
         val currentUser = if (authStatus.initialized) authRepository.fetchCurrentUser() else null
@@ -37,11 +41,17 @@ class GetAuthBootstrapStateUseCase @Inject constructor(
 class SignInUseCase @Inject constructor(
     private val authRepository: AuthRepository,
 ) {
-    suspend operator fun invoke(username: String, password: String): AuthSessionOutcome {
+    suspend operator fun invoke(
+        username: String,
+        password: String,
+        rememberCredentials: Boolean = true,
+    ): AuthSessionOutcome {
         val trimmedUser = username.trim()
         require(trimmedUser.length >= 3) { "Username must be at least 3 characters" }
         require(password.length >= 10) { "Password must be at least 10 characters" }
-        return authRepository.login(trimmedUser, password)
+        val outcome = authRepository.login(trimmedUser, password)
+        authRepository.saveRememberedCredentials(trimmedUser, password, rememberCredentials)
+        return outcome
     }
 }
 
@@ -52,11 +62,14 @@ class RegisterAccountUseCase @Inject constructor(
         username: String,
         password: String,
         isBootstrap: Boolean,
+        rememberCredentials: Boolean = true,
     ): AuthSessionOutcome {
         val trimmedUser = username.trim()
         require(trimmedUser.length >= 3) { "Username must be at least 3 characters" }
         require(password.length >= 10) { "Password must be at least 10 characters" }
-        return authRepository.register(trimmedUser, password, isBootstrap)
+        val outcome = authRepository.register(trimmedUser, password, isBootstrap)
+        authRepository.saveRememberedCredentials(trimmedUser, password, rememberCredentials)
+        return outcome
     }
 }
 
@@ -67,19 +80,25 @@ class ResetPasswordWithCodeUseCase @Inject constructor(
         username: String,
         recoveryCode: String,
         newPassword: String,
+        rememberCredentials: Boolean = true,
     ): String {
         val trimmedUser = username.trim()
         val trimmedCode = recoveryCode.trim().uppercase()
         require(trimmedUser.length >= 3) { "Username must be at least 3 characters" }
         require(trimmedCode.length >= 8) { "Enter a valid recovery code" }
         require(newPassword.length >= 10) { "New password must be at least 10 characters" }
-        return authRepository.resetPassword(trimmedUser, trimmedCode, newPassword)
+        val nextCode = authRepository.resetPassword(trimmedUser, trimmedCode, newPassword)
+        authRepository.saveRememberedCredentials(trimmedUser, newPassword, rememberCredentials)
+        return nextCode
     }
 }
 
 class ManageProfileSecurityUseCase @Inject constructor(
     private val authRepository: AuthRepository,
 ) {
+    fun hasSavedSession(): Boolean = authRepository.hasSavedSessionSync()
+    suspend fun readCachedUserProfile(): UserProfile? = authRepository.readCachedUserProfile()
+    suspend fun trySilentReLogin(): UserProfile? = authRepository.trySilentReLogin()
     suspend fun fetchMe(): UserProfile? = authRepository.fetchCurrentUser()
 
     suspend fun changeCredentials(
