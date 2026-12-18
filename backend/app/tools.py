@@ -1228,13 +1228,26 @@ async def execute_tool(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -
 
 # Shared Tool Strategy Separation + Safe Tool Runtime Helpers
 CHAT_TOOL_NAMES: frozenset[str] = frozenset({
+    "workspace_list",
+    "workspace_read",
+    "workspace_search",
+    "workspace_write",
+    "workspace_edit",
+    "workspace_git",
+    "memory_search",
+    "memory_save",
+    "document_search",
     "web_search",
     "web_fetch",
     "web_fetch_batch",
-    "memory_search",
-    "document_search",
     "github_analyze",
+    "generate_pdf",
+    "generate_xlsx",
+    "generate_docx",
     "render_html_visual",
+    "build_algorithm_trace",
+    "render_drawsvg_video",
+    "run_python",
 })
 
 _UNTRUSTED_WRAPPER_RE = re.compile(

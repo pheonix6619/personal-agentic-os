@@ -1681,7 +1681,7 @@ async def test_chat_agent_direct_and_optional_tool_execution(tmp_path: Path) -> 
 
     chat_tool_names = {t["function"]["name"] for t in get_tool_definitions_for_mode("chat")}
     agent_tool_names = {t["function"]["name"] for t in get_tool_definitions_for_mode("agent")}
-    assert {"web_search", "web_fetch", "document_search", "memory_search"}.issubset(chat_tool_names)
+    assert {"web_search", "web_fetch", "document_search", "memory_search", "run_python", "workspace_write", "generate_pdf"}.issubset(chat_tool_names)
     assert "run_shell" not in chat_tool_names
     assert "write_file" not in chat_tool_names
     assert "run_shell" in agent_tool_names

@@ -1068,7 +1068,7 @@ async def stream_nim_chat(
                 else:
                     decision = evaluate_tool_policy(t_name, t_args)
                     if t_name not in allowed_names or decision.blocked or decision.requires_approval:
-                        t_out = f"POLICY BLOCKED: Tool '{t_name}' is restricted to Agentic Mode."
+                        t_out = f"POLICY BLOCKED: Tool '{t_name}' is blocked or requires explicit confirmation before execution."
                         t_status = "blocked"
                         t_ms = 1
                         yield {

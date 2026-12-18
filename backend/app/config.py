@@ -76,7 +76,7 @@ class Settings(BaseSettings):
     # Intelligent Context Manager & Execution Policies
     max_context_tokens: int = 16384
     reserved_response_tokens: int = 2048
-    chat_max_tool_rounds: int = 3
+    chat_max_tool_rounds: int = 8
     agent_max_tool_retries: int = 2
     expose_debug_context_stats: bool = True
 
