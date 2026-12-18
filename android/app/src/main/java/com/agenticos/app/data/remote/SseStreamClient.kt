@@ -3,6 +3,8 @@ package com.agenticos.app.data.remote
 import com.agenticos.app.domain.model.DeliverableFile
 import com.agenticos.app.domain.model.ModelAlternative
 import com.agenticos.app.domain.model.PendingApproval
+import com.agenticos.app.domain.model.PromptTree
+import com.agenticos.app.domain.model.PromptTreeBranch
 import com.agenticos.app.domain.model.RecalledMemoryChip
 import com.agenticos.app.domain.model.ResponseTiming
 import com.agenticos.app.domain.model.SourceReference
@@ -175,6 +177,26 @@ class SseStreamClient @Inject constructor(
                         valueText = item.str("value_text"),
                     )
                 }.orEmpty(),
+                promptTree = obj["prompt_tree"]?.let { el ->
+                    runCatching {
+                        val pt = el.jsonObject
+                        PromptTree(
+                            root = pt.str("root"),
+                            intent = pt.str("intent"),
+                            executionMode = pt.str("execution_mode"),
+                            branches = pt["branches"]?.jsonArray?.mapNotNull { b ->
+                                val bo = b.jsonObject
+                                PromptTreeBranch(
+                                    id = bo.str("id"),
+                                    label = bo.str("label"),
+                                    intent = bo.str("intent").ifBlank { "general" },
+                                    kind = bo.str("kind").ifBlank { "reason" },
+                                    status = bo.str("status").ifBlank { "completed" },
+                                )
+                            }.orEmpty(),
+                        )
+                    }.getOrNull()
+                },
             )
             "meta" -> SseStreamEvent.Meta(
                 modelId = obj.optStr("model_id"),
@@ -198,6 +220,13 @@ class SseStreamClient @Inject constructor(
                     durationMs = obj["duration_ms"]?.jsonPrimitive?.intOrNull,
                     outputPreview = obj.str("output_preview"),
                 )
+            )
+            "task_progress" -> SseStreamEvent.TaskProgress(
+                step = obj["step"]?.jsonPrimitive?.intOrNull ?: 0,
+                maxSteps = obj["max_steps"]?.jsonPrimitive?.intOrNull ?: 0,
+                completed = obj["completed"]?.jsonPrimitive?.intOrNull ?: 0,
+                failed = obj["failed"]?.jsonPrimitive?.intOrNull ?: 0,
+                pending = obj["pending"]?.jsonPrimitive?.intOrNull ?: 0,
             )
             "artifact_created" -> {
                 val filename = obj.str("filename")

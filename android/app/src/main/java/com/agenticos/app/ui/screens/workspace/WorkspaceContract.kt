@@ -11,10 +11,12 @@ import com.agenticos.app.domain.model.MemoryEntry
 import com.agenticos.app.domain.model.ModelAlternative
 import com.agenticos.app.domain.model.ModelEntry
 import com.agenticos.app.domain.model.PendingApproval
+import com.agenticos.app.domain.model.PromptTree
 import com.agenticos.app.domain.model.QuizBlock
 import com.agenticos.app.domain.model.QuizOption
 import com.agenticos.app.domain.model.RequestLifecycleState
 import com.agenticos.app.domain.model.SlidesVisualizerBlock
+import com.agenticos.app.domain.model.SourceReference
 import com.agenticos.app.domain.model.UserProfile
 import com.agenticos.app.ui.components.DestructiveConfirmationRequest
 import java.io.File
@@ -57,8 +59,15 @@ data class WorkspaceUiState(
     val selectedModelId: String = "auto",
     val isProbingModel: Boolean = false,
     val probeStatus: String = "",
-    val agentMode: Boolean = false, // Defaults to Chat; applies to next request only
+    val agentMode: Boolean = false,
+    val thinkingEnabled: Boolean = true,
+    val toolsEnabled: Boolean = true,
     val promptText: String = "",
+    val editingMessageId: String? = null,
+    val editingDraftText: String = "",
+    val showAttachmentSheet: Boolean = false,
+    val activeSourcesSheet: List<SourceReference>? = null,
+    val activePromptTreeSheet: PromptTree? = null,
     val pendingImages: List<AttachmentItem> = emptyList(),
     val isUploadingImage: Boolean = false,
     val selectedQuizSelections: Map<String, String> = emptyMap(),
@@ -102,6 +111,18 @@ sealed interface WorkspaceUiEvent {
     data class RequestDeleteConversation(val conversation: Conversation) : WorkspaceUiEvent
     data class DeleteConversation(val conversationId: String) : WorkspaceUiEvent
     data class PromptChanged(val value: String) : WorkspaceUiEvent
+    data object ToggleThinking : WorkspaceUiEvent
+    data object ToggleTools : WorkspaceUiEvent
+    data class OpenAttachmentSheet(val open: Boolean) : WorkspaceUiEvent
+    data class StartEditMessage(val messageId: String, val initialText: String) : WorkspaceUiEvent
+    data class EditDraftChanged(val value: String) : WorkspaceUiEvent
+    data object CancelEditMessage : WorkspaceUiEvent
+    data class SubmitEditedMessage(val messageId: String) : WorkspaceUiEvent
+    data class SelectBranch(val branchMessageId: String) : WorkspaceUiEvent
+    data class OpenSourcesSheet(val references: List<SourceReference>) : WorkspaceUiEvent
+    data object CloseSourcesSheet : WorkspaceUiEvent
+    data class OpenPromptTreeSheet(val tree: PromptTree) : WorkspaceUiEvent
+    data object ClosePromptTreeSheet : WorkspaceUiEvent
     data object ToggleAgentMode : WorkspaceUiEvent
     data class AttachImages(val uris: List<Uri>) : WorkspaceUiEvent
     data class RemovePendingImage(val attachmentId: String) : WorkspaceUiEvent

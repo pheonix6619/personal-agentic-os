@@ -47,7 +47,7 @@ data class UserDto(
     @SerialName("has_api_key") val hasApiKey: Boolean = false,
     @SerialName("api_key_masked") val apiKeyMasked: String? = null,
     @SerialName("key_hash_prefix") val keyHashPrefix: String? = null,
-    @SerialName("server_fallback_available") val serverFallbackAvailable: Boolean = true,
+    @SerialName("server_fallback_available") val serverFallbackAvailable: Boolean = false,
 )
 
 @Serializable
@@ -56,7 +56,7 @@ data class ApiKeyStatusDto(
     @SerialName("has_api_key") val hasApiKey: Boolean = false,
     @SerialName("api_key_masked") val apiKeyMasked: String? = null,
     @SerialName("key_hash_prefix") val keyHashPrefix: String? = null,
-    @SerialName("server_fallback_available") val serverFallbackAvailable: Boolean = true,
+    @SerialName("server_fallback_available") val serverFallbackAvailable: Boolean = false,
 )
 
 @Serializable
@@ -123,6 +123,31 @@ data class ToolRunDto(
 )
 
 @Serializable
+data class PromptBranchSiblingDto(
+    val id: String,
+    @SerialName("branch_index") val branchIndex: Int = 0,
+    @SerialName("content_text") val contentText: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class PromptTreeBranchDto(
+    val id: String,
+    val label: String,
+    val intent: String = "general",
+    val kind: String = "reason",
+    val status: String = "completed",
+)
+
+@Serializable
+data class PromptTreeDto(
+    val root: String = "",
+    val intent: String = "general",
+    @SerialName("execution_mode") val executionMode: String = "direct",
+    val branches: List<PromptTreeBranchDto> = emptyList(),
+)
+
+@Serializable
 data class MessageDto(
     val id: String,
     val role: String,
@@ -134,6 +159,10 @@ data class MessageDto(
     val attachments: List<AttachmentDto> = emptyList(),
     val references: List<ReferenceDto> = emptyList(),
     @SerialName("tool_runs") val toolRuns: List<ToolRunDto> = emptyList(),
+    @SerialName("branch_index") val branchIndex: Int = 0,
+    @SerialName("sibling_count") val siblingCount: Int = 1,
+    val siblings: List<PromptBranchSiblingDto> = emptyList(),
+    @SerialName("prompt_tree") val promptTree: PromptTreeDto? = null,
     @SerialName("created_at") val createdAt: String = "",
 )
 
@@ -264,4 +293,46 @@ data class OtaReleaseDto(
     @SerialName("release_notes") val releaseNotes: String = "",
     @SerialName("download_url") val downloadUrl: String = "/api/app/download",
     @SerialName("published_at") val publishedAt: String = "",
+)
+
+@Serializable
+data class PersonaDto(
+    val id: String,
+    val name: String,
+    @SerialName("is_built_in") val isBuiltIn: Boolean = false,
+    @SerialName("ui_accent") val uiAccent: String = "#14B8A6",
+    @SerialName("temperature_hint") val temperatureHint: Double = 0.45,
+    val description: String = "",
+    val sliders: Map<String, Float> = emptyMap(),
+    @SerialName("compiled_instructions") val compiledInstructions: String = "",
+    @SerialName("raw_markdown") val rawMarkdown: String = "",
+    @SerialName("pending_evolutions") val pendingEvolutions: Int = 0,
+)
+
+@Serializable
+data class PersonaEvolutionLogDto(
+    val id: String,
+    @SerialName("persona_id") val personaId: String,
+    @SerialName("slider_key") val sliderKey: String,
+    @SerialName("old_val") val oldVal: Float,
+    @SerialName("new_val") val newVal: Float,
+    val reason: String = "",
+    val status: String = "applied",
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class PersonasResponseDto(
+    val personas: List<PersonaDto> = emptyList(),
+    @SerialName("evolution_log") val evolutionLog: List<PersonaEvolutionLogDto> = emptyList(),
+)
+
+@Serializable
+data class SinglePersonaResponseDto(
+    val persona: PersonaDto,
+)
+
+@Serializable
+data class EvolutionActionResponseDto(
+    val entry: PersonaEvolutionLogDto,
 )

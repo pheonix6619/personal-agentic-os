@@ -55,6 +55,7 @@ interface ChatRepository {
         resetPin: Boolean = false,
     ): Conversation
     suspend fun deleteConversation(conversationId: String)
+    suspend fun selectBranch(conversationId: String, messageId: String): Pair<Conversation, List<ChatMessage>>
     suspend fun uploadImage(uri: Uri): AttachmentItem
     fun streamChatMessage(
         conversationId: String,
@@ -63,6 +64,9 @@ interface ChatRepository {
         selectedModel: String?,
         replaceAssistantId: String?,
         promptLayers: ComposedPromptLayers? = null,
+        editMessageId: String? = null,
+        enableTools: Boolean = true,
+        enableThinking: Boolean = true,
     ): Flow<SseStreamEvent>
     fun streamAgentTask(
         conversationId: String,
@@ -70,6 +74,8 @@ interface ChatRepository {
         selectedModel: String?,
         maxSteps: Int = 10,
         promptLayers: ComposedPromptLayers? = null,
+        enableTools: Boolean = true,
+        enableThinking: Boolean = true,
     ): Flow<SseStreamEvent>
     fun approveAndResumeTask(
         taskId: String,
@@ -129,4 +135,7 @@ interface PersonalityRepository {
     suspend fun resetStyle()
     suspend fun exportJson(): String
     suspend fun importJson(rawJson: String): LocalPersonalityConfig
+    suspend fun syncFromRemote()
+    suspend fun resolveEvolution(personaId: String, logId: String, approve: Boolean)
+    suspend fun rollbackEvolution(personaId: String, logId: String? = null)
 }

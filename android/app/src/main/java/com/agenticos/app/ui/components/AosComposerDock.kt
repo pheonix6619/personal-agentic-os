@@ -20,10 +20,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -37,13 +37,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.AttachmentItem
@@ -52,8 +53,8 @@ import com.agenticos.app.ui.theme.LocalAtelierColors
 @Composable
 fun AosComposerDock(
     promptText: String,
-    agentMode: Boolean,
-    supportsVision: Boolean = true,
+    thinkingEnabled: Boolean,
+    toolsEnabled: Boolean,
     supportsTools: Boolean = true,
     pendingImages: List<AttachmentItem>,
     quizAttachmentSummary: String?,
@@ -61,10 +62,9 @@ fun AosComposerDock(
     isStreaming: Boolean,
     hapticsEnabled: Boolean,
     onPromptChange: (String) -> Unit,
-    onToggleAgentMode: () -> Unit,
-    onCameraClick: () -> Unit,
-    onGalleryClick: () -> Unit,
-    onAttachPdfClick: () -> Unit = {},
+    onToggleThinking: () -> Unit,
+    onToggleTools: () -> Unit,
+    onOpenAttachments: () -> Unit,
     onRemoveImage: (String) -> Unit,
     onClearQuizAttachment: () -> Unit,
     onSend: () -> Unit,
@@ -73,7 +73,7 @@ fun AosComposerDock(
 ) {
     val semantic = LocalAtelierColors.current
     val view = LocalView.current
-    val effectiveAgentMode = agentMode && supportsTools
+    val effectiveTools = toolsEnabled && supportsTools
     val canSend = !isStreaming && !isUploadingImage && (promptText.isNotBlank() || pendingImages.isNotEmpty() || !quizAttachmentSummary.isNullOrBlank())
 
     Surface(
@@ -238,96 +238,77 @@ fun AosComposerDock(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    val chatGreenContainer = lerp(Color(0xFF09090B), semantic.signal, 0.42f)
-                    val chatGreenBorder = semantic.signal
-                    val chatGreenDot = semantic.uiHeading
-                    Surface(
-                        color = if (effectiveAgentMode) semantic.agentContainer else chatGreenContainer,
-                        shape = CircleShape,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (effectiveAgentMode) semantic.agentBorder else chatGreenBorder,
-                        ),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .alpha(if (supportsTools) 1f else 0.78f)
-                            .clip(CircleShape)
-                            .clickable(enabled = supportsTools) {
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        IconButton(
+                            onClick = {
                                 view.triggerAosHaptic(hapticsEnabled)
-                                onToggleAgentMode()
+                                onOpenAttachments()
                             },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            enabled = !isUploadingImage && !isStreaming,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
                         ) {
+                            if (isUploadingImage) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                    color = semantic.signal,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.AttachFile,
+                                    contentDescription = "Attach files, photos, or camera",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        if (pendingImages.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .size(16.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (effectiveAgentMode) Color.White else chatGreenDot
-                                    ),
-                            )
-                            Text(
-                                text = stringResource(if (effectiveAgentMode) R.string.mode_agent else R.string.mode_chat),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White,
-                            )
+                                    .background(semantic.signal),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "${pendingImages.size}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black,
+                                )
+                            }
                         }
                     }
 
-                    val visionEnabled = supportsVision && !isUploadingImage && !isStreaming
-                    IconButton(
-                        onClick = onCameraClick,
-                        enabled = visionEnabled,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .alpha(if (supportsVision) 1f else 0.34f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CameraAlt,
-                            contentDescription = stringResource(R.string.cd_camera),
-                            tint = if (supportsVision) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    ComposerControlPill(
+                        label = "Think",
+                        icon = Icons.Outlined.Psychology,
+                        selected = thinkingEnabled,
+                        enabled = !isStreaming,
+                        activeColor = semantic.telemetrySky,
+                        onClick = {
+                            view.triggerAosHaptic(hapticsEnabled)
+                            onToggleThinking()
+                        },
+                    )
 
-                    IconButton(
-                        onClick = onGalleryClick,
-                        enabled = visionEnabled,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .alpha(if (supportsVision) 1f else 0.34f),
-                    ) {
-                        if (isUploadingImage) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp),
-                                color = semantic.signal,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.PhotoLibrary,
-                                contentDescription = stringResource(R.string.cd_gallery),
-                                tint = if (supportsVision) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onAttachPdfClick,
-                        enabled = !isUploadingImage && !isStreaming,
-                        modifier = Modifier.size(44.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AttachFile,
-                            contentDescription = stringResource(R.string.cd_attach_pdf),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    ComposerControlPill(
+                        label = "Tools",
+                        icon = Icons.Outlined.Build,
+                        selected = effectiveTools,
+                        enabled = supportsTools && !isStreaming,
+                        activeColor = semantic.signal,
+                        onClick = {
+                            view.triggerAosHaptic(hapticsEnabled)
+                            onToggleTools()
+                        },
+                    )
                 }
 
                 IconButton(
@@ -363,6 +344,49 @@ fun AosComposerDock(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ComposerControlPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    enabled: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (selected) activeColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = CircleShape,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) activeColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

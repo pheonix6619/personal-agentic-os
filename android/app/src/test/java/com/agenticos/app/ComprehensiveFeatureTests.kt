@@ -1,8 +1,14 @@
 package com.agenticos.app
 
+import com.agenticos.app.domain.model.AccentPreset
+import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.BuiltInPersonalities
 import com.agenticos.app.domain.model.LocalPersonalityConfig
 import com.agenticos.app.domain.model.PromptComposer
+import com.agenticos.app.domain.model.PromptTreeParser
+import com.agenticos.app.domain.model.ThemeMode
+import com.agenticos.app.domain.model.ToolRun
+import com.agenticos.app.domain.model.RequestLifecycleState
 import com.agenticos.app.domain.model.ResponseStylePreferences
 import com.agenticos.app.domain.model.SurveyFieldType
 import com.agenticos.app.domain.usecase.FillBlankDeckState
@@ -15,6 +21,7 @@ import com.agenticos.app.ui.components.MarkdownBlockParser
 import com.agenticos.app.ui.components.MathTextFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,7 +54,7 @@ class ComprehensiveFeatureTests {
             ```
         """.trimIndent().removeSuffix("```")
 
-        val blocks = MarkdownBlockParser.parse(streaming)
+        val blocks = MarkdownBlockParser.parse(streaming, isStreaming = true)
         assertTrue(blocks.single() is MarkdownBlock.PendingStructuredArtifact)
     }
 
@@ -166,9 +173,12 @@ class ComprehensiveFeatureTests {
         val dirty = """
             <div>
               <script>alert(1)</script>
+              <script>unclosed
               <iframe src="https://evil.example"></iframe>
               <svg onclick="steal()"><circle cx="10" cy="10" r="5" onload="bad()"/></svg>
               <a href="javascript:void(0)">click</a>
+              <a href="&#x6a;avascript:alert(3)">entity</a>
+              <a href="data:text/html,<script>alert(4)</script>">datahtml</a>
             </div>
         """.trimIndent()
 
@@ -178,6 +188,7 @@ class ComprehensiveFeatureTests {
         assertFalse(doc.contains("onclick=", ignoreCase = true))
         assertFalse(doc.contains("onload=", ignoreCase = true))
         assertFalse(doc.contains("javascript:", ignoreCase = true))
+        assertFalse(doc.contains("data:text/html", ignoreCase = true))
         assertTrue(doc.contains("script-src 'none'"))
         assertTrue(doc.contains("<circle"))
     }
@@ -185,7 +196,7 @@ class ComprehensiveFeatureTests {
     @Test
     fun composesFivePromptLayersWithoutOverwritingProtectedCoreRules() {
         val cfg = LocalPersonalityConfig(
-            activePersonalityId = "teacher",
+            activePersonalityId = "jarvis",
             personalities = BuiltInPersonalities.all,
             stylePrefs = ResponseStylePreferences(
                 tone = "Direct",
@@ -196,11 +207,11 @@ class ComprehensiveFeatureTests {
             ),
         )
         val layers = PromptComposer.buildRequestLayers(cfg)
-        assertEquals("Teacher", layers.personalityName)
+        assertEquals("J.A.R.V.I.S.", layers.personalityName)
         assertTrue(layers.customInstructions.contains("Prefer Kotlin examples."))
         val preview = PromptComposer.renderPreview(cfg)
-        assertTrue(preview.indexOf("[Layer 1 - Core & Safety (Protected)]") < preview.indexOf("[Layer 2 - Personality (Teacher)]"))
-        assertTrue(preview.indexOf("[Layer 2 - Personality (Teacher)]") < preview.indexOf("[Layer 3 - Custom Behavior Instructions]"))
+        assertTrue(preview.indexOf("[Layer 1 - Core & Safety (Protected)]") < preview.indexOf("[Layer 2 - Personality (J.A.R.V.I.S.)]"))
+        assertTrue(preview.indexOf("[Layer 2 - Personality (J.A.R.V.I.S.)]") < preview.indexOf("[Layer 3 - Custom Behavior Instructions]"))
     }
 
     @Test
@@ -359,12 +370,103 @@ class ComprehensiveFeatureTests {
 
     @Test
     fun personalityHarmonicPaletteAssignsDistinctThinkingAndSignalColors() {
-        val ids = listOf("friendly", "professional", "concise", "teacher", "technical", "creative", "critical", "custom_starter")
-        val signals = ids.map { com.agenticos.app.ui.theme.personalityHarmonicPalette(it, isDark = true).signal }.toSet()
-        assertEquals(ids.size, signals.size)
-        ids.forEach { id ->
+        val starkIds = listOf("jarvis", "friday", "edith", "tony_stark", "ultron", "deadpool")
+        assertEquals(starkIds.toSet(), BuiltInPersonalities.all.map { it.id }.toSet())
+        val signals = starkIds.map { com.agenticos.app.ui.theme.personalityHarmonicPalette(it, isDark = true).signal }.toSet()
+        assertEquals(starkIds.size, signals.size)
+        starkIds.forEach { id ->
             val p = com.agenticos.app.ui.theme.personalityHarmonicPalette(id, isDark = true)
-            assertTrue("Thinking tone should differ from primary signal for $id", p.signal != p.thinkingTone)
+            assertTrue("Stark persona $id should have distinct thinking tone", p.signal != p.thinkingTone)
         }
+        assertFalse(com.agenticos.app.data.remote.UserDto(id = "u1", username = "u").serverFallbackAvailable)
+        assertFalse(com.agenticos.app.data.remote.ApiKeyStatusDto().serverFallbackAvailable)
+    }
+
+    @Test
+    fun slidesParserHandlesAlternateKeysAndRejectsEmptyShells() {
+        val alternateSlides = """
+            ```aos-slides
+            {"title":"Rate Limiting","steps":[{"heading":"Token Bucket","text":"Refills tokens smoothly."},{"name":"Leaky Bucket","points":["Fixed outflow","Drops overflow"]}]}
+            ```
+        """.trimIndent()
+        val parsed = MarkdownBlockParser.parse(alternateSlides).filterIsInstance<MarkdownBlock.SlidesVisualizer>().firstOrNull()
+        assertNotNull(parsed)
+        assertEquals("Rate Limiting", parsed!!.block.title)
+        assertEquals(2, parsed.block.slides.size)
+        assertEquals("Token Bucket", parsed.block.slides[0].title)
+        assertEquals("Refills tokens smoothly.", parsed.block.slides[0].caption)
+        assertEquals("Leaky Bucket", parsed.block.slides[1].title)
+        assertTrue(parsed.block.slides[1].caption.contains("• Fixed outflow"))
+
+        val emptyShell = """
+            ```aos-slides
+            {"title":"Broken Deck","slides":[{},{},{}]}
+            ```
+        """.trimIndent()
+        val parsedEmpty = MarkdownBlockParser.parse(emptyShell).filterIsInstance<MarkdownBlock.SlidesVisualizer>()
+        assertTrue("Empty slide stubs must not render blank Step cards", parsedEmpty.isEmpty())
+
+        val mmdDoc = HtmlSvgSanitizer.wrapMermaidDocument(
+            "graph TD\n  A[Test</script><img onerror=alert(1)>] --> B",
+            darkSurface = true,
+            nonce = "testnonce123",
+        )
+        assertTrue(mmdDoc.contains("nonce=\"testnonce123\""))
+        assertTrue(mmdDoc.contains("securityLevel:'strict'"))
+        assertFalse(mmdDoc.contains("A[Test</script>"))
+    }
+
+    @Test
+    fun requestLifecycleStatesAreMutuallyExclusiveAndTerminateCleanly() {
+        val activeStates = listOf(
+            RequestLifecycleState.PREPARING,
+            RequestLifecycleState.THINKING,
+            RequestLifecycleState.TOOL_EXECUTION,
+            RequestLifecycleState.RESPONDING,
+        )
+        val terminalStates = listOf(
+            RequestLifecycleState.IDLE,
+            RequestLifecycleState.COMPLETED,
+            RequestLifecycleState.CANCELLED,
+            RequestLifecycleState.FAILED,
+        )
+        assertTrue(activeStates.all { it.isActive() })
+        assertTrue(terminalStates.none { it.isActive() })
+        assertEquals(
+            setOf("IDLE", "PREPARING", "THINKING", "TOOL_EXECUTION", "RESPONDING", "COMPLETED", "CANCELLED", "FAILED"),
+            RequestLifecycleState.entries.map { it.name }.toSet(),
+        )
+    }
+
+    @Test
+    fun promptTreeParserExtractsDomainsDetectsTasksAndSplitsBranches() {
+        assertEquals("arxiv.org", PromptTreeParser.extractDomain("https://www.arxiv.org/abs/2401.00001", "arXiv"))
+        assertEquals("docs.python.org", PromptTreeParser.extractDomain("http://docs.python.org/3/library/", "Python"))
+        assertEquals("FallbackTitle", PromptTreeParser.extractDomain("not-a-url", "FallbackTitle · details"))
+
+        assertTrue(PromptTreeParser.isAutonomousTaskPrompt("Create a PDF summary report of quantum LDPC codes"))
+        assertFalse(PromptTreeParser.isAutonomousTaskPrompt("What is the capital of France?"))
+
+        val tree = PromptTreeParser.parse(
+            prompt = "Compare Rust and Go; search latest benchmarks and then generate PDF report",
+            toolRuns = listOf(ToolRun(stepNo = 1, toolName = "web_search", status = "completed", durationMs = 120, outputPreview = "")),
+            thinkingText = "Evaluating memory models and concurrency primitives.",
+        )
+        assertTrue(tree.branches.size >= 3)
+        assertEquals("parallel", tree.executionMode)
+        assertTrue(tree.branches.any { it.kind == "document" && it.label.contains("Compare Rust") })
+        assertTrue(tree.branches.any { it.kind == "thinking" })
+        assertTrue(tree.branches.any { it.kind == "search" && it.label.contains("web_search") })
+
+        val prefs = AppPreferences(
+            serverUrl = "https://example.com",
+            themeMode = ThemeMode.DARK,
+            accentPreset = AccentPreset.SAGE_EMERALD,
+            useDynamicColor = false,
+            hapticsEnabled = true,
+            reducedMotionOverride = false,
+        )
+        assertTrue(prefs.thinkingEnabled)
+        assertTrue(prefs.toolsEnabled)
     }
 }

@@ -328,40 +328,109 @@ async def seed_default_models(settings: Settings) -> None:
         await conn.commit()
 
 
-async def list_ranked_models(settings: Settings, include_disabled: bool = False) -> list[ModelEntry]:
+async def list_ranked_models(
+    settings: Settings,
+    include_disabled: bool = False,
+    user_id: str | None = None,
+) -> list[ModelEntry]:
     """
     Return models sorted with the fastest / lowest-latency healthy model at the top.
-    Healthy CLOSED/expired-OPEN models sort ahead of OPEN models, ordered by EWMA TTFT ms.
+    When `user_id` is supplied, circuit breakers, failures, and probe latencies are isolated per user.
     """
     now_ts = int(time.time())
-    where = "" if include_disabled else "WHERE status IN ('active', 'unverified')"
     async with get_db(settings.db_path) as conn:
-        async with conn.execute(
-            f"""
-            SELECT * FROM model_registry
-            {where}
-            ORDER BY
-                CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC,
-                CASE
-                    WHEN circuit_state = 'CLOSED' THEN 0
-                    WHEN circuit_state = 'HALF_OPEN' THEN 1
-                    WHEN circuit_state = 'OPEN' AND cooldown_until <= ? THEN 1
-                    ELSE 2
-                END ASC,
-                COALESCE(ewma_ttft_ms, 999999.0) ASC,
-                tier_priority ASC
-            """,
-            (now_ts,),
-        ) as cur:
-            rows = await cur.fetchall()
+        if user_id:
+            status_clause = "" if include_disabled else "WHERE COALESCE(um.status, m.status) IN ('active', 'unverified')"
+            async with conn.execute(
+                f"""
+                SELECT
+                    m.model_id, m.provider_id, m.display_name, m.supports_vision,
+                    m.supports_tool_calling, m.supports_structured_json, m.supports_streaming,
+                    m.context_window_tokens, m.max_images_per_prompt, m.max_inline_image_kb,
+                    m.tier_priority,
+                    COALESCE(um.status, m.status) AS status,
+                    COALESCE(um.circuit_state, 'CLOSED') AS circuit_state,
+                    COALESCE(um.consecutive_failures, 0) AS consecutive_failures,
+                    COALESCE(um.cooldown_until, 0) AS cooldown_until,
+                    COALESCE(um.ewma_ttft_ms, m.ewma_ttft_ms) AS ewma_ttft_ms,
+                    COALESCE(um.ewma_total_ms, m.ewma_total_ms) AS ewma_total_ms,
+                    COALESCE(um.last_probe_at, 0) AS last_probe_at,
+                    COALESCE(um.last_success_at, 0) AS last_success_at,
+                    um.last_http_status AS last_http_status,
+                    um.last_error_code AS last_error_code
+                FROM model_registry m
+                LEFT JOIN user_model_metrics um
+                    ON um.model_id = m.model_id AND um.user_id = ?
+                {status_clause}
+                ORDER BY
+                    CASE WHEN COALESCE(um.status, m.status) = 'active' THEN 0 ELSE 1 END ASC,
+                    CASE
+                        WHEN COALESCE(um.circuit_state, 'CLOSED') = 'CLOSED' THEN 0
+                        WHEN COALESCE(um.circuit_state, 'CLOSED') = 'HALF_OPEN' THEN 1
+                        WHEN COALESCE(um.circuit_state, 'CLOSED') = 'OPEN' AND COALESCE(um.cooldown_until, 0) <= ? THEN 1
+                        ELSE 2
+                    END ASC,
+                    COALESCE(um.ewma_ttft_ms, m.ewma_ttft_ms, 999999.0) ASC,
+                    m.tier_priority ASC
+                """,
+                (user_id, now_ts),
+            ) as cur:
+                rows = await cur.fetchall()
+        else:
+            where = "" if include_disabled else "WHERE status IN ('active', 'unverified')"
+            async with conn.execute(
+                f"""
+                SELECT * FROM model_registry
+                {where}
+                ORDER BY
+                    CASE WHEN status = 'active' THEN 0 ELSE 1 END ASC,
+                    CASE
+                        WHEN circuit_state = 'CLOSED' THEN 0
+                        WHEN circuit_state = 'HALF_OPEN' THEN 1
+                        WHEN circuit_state = 'OPEN' AND cooldown_until <= ? THEN 1
+                        ELSE 2
+                    END ASC,
+                    COALESCE(ewma_ttft_ms, 999999.0) ASC,
+                    tier_priority ASC
+                """,
+                (now_ts,),
+            ) as cur:
+                rows = await cur.fetchall()
     return [_row_to_entry(r) for r in rows]
 
 
-async def get_model(settings: Settings, model_id: str) -> ModelEntry | None:
-    """Fetch a single model entry by ID."""
+async def get_model(settings: Settings, model_id: str, user_id: str | None = None) -> ModelEntry | None:
+    """Fetch a single model entry by ID, scoped to user metrics when `user_id` is given."""
     async with get_db(settings.db_path) as conn:
-        async with conn.execute("SELECT * FROM model_registry WHERE model_id = ?", (model_id,)) as cur:
-            row = await cur.fetchone()
+        if user_id:
+            async with conn.execute(
+                """
+                SELECT
+                    m.model_id, m.provider_id, m.display_name, m.supports_vision,
+                    m.supports_tool_calling, m.supports_structured_json, m.supports_streaming,
+                    m.context_window_tokens, m.max_images_per_prompt, m.max_inline_image_kb,
+                    m.tier_priority,
+                    COALESCE(um.status, m.status) AS status,
+                    COALESCE(um.circuit_state, 'CLOSED') AS circuit_state,
+                    COALESCE(um.consecutive_failures, 0) AS consecutive_failures,
+                    COALESCE(um.cooldown_until, 0) AS cooldown_until,
+                    COALESCE(um.ewma_ttft_ms, m.ewma_ttft_ms) AS ewma_ttft_ms,
+                    COALESCE(um.ewma_total_ms, m.ewma_total_ms) AS ewma_total_ms,
+                    COALESCE(um.last_probe_at, 0) AS last_probe_at,
+                    COALESCE(um.last_success_at, 0) AS last_success_at,
+                    um.last_http_status AS last_http_status,
+                    um.last_error_code AS last_error_code
+                FROM model_registry m
+                LEFT JOIN user_model_metrics um
+                    ON um.model_id = m.model_id AND um.user_id = ?
+                WHERE m.model_id = ?
+                """,
+                (user_id, model_id),
+            ) as cur:
+                row = await cur.fetchone()
+        else:
+            async with conn.execute("SELECT * FROM model_registry WHERE model_id = ?", (model_id,)) as cur:
+                row = await cur.fetchone()
     return _row_to_entry(row) if row else None
 
 
@@ -370,6 +439,7 @@ async def diagnose_model_unavailability(
     requested_model: str,
     needs_vision: bool = False,
     needs_tools: bool = False,
+    user_id: str | None = None,
 ) -> tuple[ModelEntry | None, dict[str, Any] | None]:
     """
     Strictly validate an explicitly requested model without silently falling back.
@@ -377,7 +447,7 @@ async def diagnose_model_unavailability(
     and offering top healthy compatible alternatives so the user can choose.
     """
     now_ts = int(time.time())
-    explicit = await get_model(settings, requested_model)
+    explicit = await get_model(settings, requested_model, user_id=user_id)
     reason_code: str | None = None
     reason_msg: str | None = None
 
@@ -401,7 +471,7 @@ async def diagnose_model_unavailability(
     if reason_code is None and explicit is not None:
         return explicit, None
 
-    ranked = await list_ranked_models(settings)
+    ranked = await list_ranked_models(settings, user_id=user_id)
     alternatives = [
         {
             "model_id": m.model_id,
@@ -429,6 +499,7 @@ async def select_model_for_request(
     pinned_model_id: str | None,
     needs_vision: bool,
     needs_tools: bool = False,
+    user_id: str | None = None,
 ) -> ModelEntry | None:
     """
     Select a capability-compatible model:
@@ -444,11 +515,12 @@ async def select_model_for_request(
             requested_model=requested_model,
             needs_vision=needs_vision,
             needs_tools=needs_tools,
+            user_id=user_id,
         )
         return explicit
 
     if pinned_model_id:
-        pinned = await get_model(settings, pinned_model_id)
+        pinned = await get_model(settings, pinned_model_id, user_id=user_id)
         if (
             pinned
             and pinned.status == "active"
@@ -458,7 +530,7 @@ async def select_model_for_request(
         ):
             return pinned
 
-    ranked = await list_ranked_models(settings)
+    ranked = await list_ranked_models(settings, user_id=user_id)
     for m in ranked:
         if m.status != "active":
             continue
@@ -481,8 +553,9 @@ async def record_model_success(
     has_images: bool = False,
     payload_kb: int = 0,
     request_id: str | None = None,
+    user_id: str | None = None,
 ) -> None:
-    """Update EWMA latency, close circuit breaker, and write telemetry row."""
+    """Update EWMA latency, close circuit breaker, and write telemetry row (isolated per user when `user_id` is given)."""
     now_ts = int(time.time())
     req_id = request_id or str(uuid.uuid4())
     alpha = 0.35
@@ -492,40 +565,74 @@ async def record_model_success(
             "SELECT ewma_ttft_ms, ewma_total_ms, provider_id FROM model_registry WHERE model_id = ?",
             (model_id,),
         ) as cur:
-            row = await cur.fetchone()
-        if not row:
+            base_row = await cur.fetchone()
+        if not base_row:
             return
 
-        prev_ttft = row["ewma_ttft_ms"]
-        prev_total = row["ewma_total_ms"]
-        new_ttft = float(ttft_ms) if prev_ttft is None else (alpha * ttft_ms + (1 - alpha) * float(prev_ttft))
-        new_total = float(total_ms) if prev_total is None else (alpha * total_ms + (1 - alpha) * float(prev_total))
+        if user_id:
+            async with conn.execute(
+                "SELECT ewma_ttft_ms, ewma_total_ms, last_probe_at FROM user_model_metrics WHERE user_id = ? AND model_id = ?",
+                (user_id, model_id),
+            ) as cur:
+                um_row = await cur.fetchone()
+            prev_ttft = um_row["ewma_ttft_ms"] if um_row else None
+            prev_total = um_row["ewma_total_ms"] if um_row else None
+            new_ttft = float(ttft_ms) if prev_ttft is None else (alpha * ttft_ms + (1 - alpha) * float(prev_ttft))
+            new_total = float(total_ms) if prev_total is None else (alpha * total_ms + (1 - alpha) * float(prev_total))
+            next_probe_at = now_ts if probe_type == "probe" else (int(um_row["last_probe_at"]) if um_row else 0)
 
-        await conn.execute(
-            """
-            UPDATE model_registry
-            SET status = 'active',
-                circuit_state = 'CLOSED',
-                consecutive_failures = 0,
-                cooldown_until = 0,
-                ewma_ttft_ms = ?,
-                ewma_total_ms = ?,
-                last_success_at = ?,
-                last_probe_at = CASE WHEN ? = 'probe' THEN ? ELSE last_probe_at END,
-                last_http_status = 200,
-                last_error_code = NULL
-            WHERE model_id = ?
-            """,
-            (new_ttft, new_total, now_ts, probe_type, now_ts, model_id),
-        )
+            await conn.execute(
+                """
+                INSERT INTO user_model_metrics (
+                    user_id, model_id, status, circuit_state, consecutive_failures, cooldown_until,
+                    ewma_ttft_ms, ewma_total_ms, last_probe_at, last_success_at, last_http_status, last_error_code
+                ) VALUES (?, ?, 'active', 'CLOSED', 0, 0, ?, ?, ?, ?, 200, NULL)
+                ON CONFLICT(user_id, model_id) DO UPDATE SET
+                    status = 'active',
+                    circuit_state = 'CLOSED',
+                    consecutive_failures = 0,
+                    cooldown_until = 0,
+                    ewma_ttft_ms = excluded.ewma_ttft_ms,
+                    ewma_total_ms = excluded.ewma_total_ms,
+                    last_success_at = excluded.last_success_at,
+                    last_probe_at = CASE WHEN ? = 'probe' THEN excluded.last_probe_at ELSE user_model_metrics.last_probe_at END,
+                    last_http_status = 200,
+                    last_error_code = NULL
+                """,
+                (user_id, model_id, new_ttft, new_total, next_probe_at, now_ts, probe_type),
+            )
+        else:
+            prev_ttft = base_row["ewma_ttft_ms"]
+            prev_total = base_row["ewma_total_ms"]
+            new_ttft = float(ttft_ms) if prev_ttft is None else (alpha * ttft_ms + (1 - alpha) * float(prev_ttft))
+            new_total = float(total_ms) if prev_total is None else (alpha * total_ms + (1 - alpha) * float(prev_total))
+
+            await conn.execute(
+                """
+                UPDATE model_registry
+                SET status = 'active',
+                    circuit_state = 'CLOSED',
+                    consecutive_failures = 0,
+                    cooldown_until = 0,
+                    ewma_ttft_ms = ?,
+                    ewma_total_ms = ?,
+                    last_success_at = ?,
+                    last_probe_at = CASE WHEN ? = 'probe' THEN ? ELSE last_probe_at END,
+                    last_http_status = 200,
+                    last_error_code = NULL
+                WHERE model_id = ?
+                """,
+                (new_ttft, new_total, now_ts, probe_type, now_ts, model_id),
+            )
+
         await conn.execute(
             """
             INSERT INTO provider_health_logs (
                 request_id, provider_id, model_id, probe_type, has_images, payload_kb,
-                ttft_ms, total_duration_ms, http_status, outcome, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 200, 'success', ?)
+                ttft_ms, total_duration_ms, http_status, outcome, created_at, user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 200, 'success', ?, ?)
             """,
-            (req_id, row["provider_id"], model_id, probe_type, int(has_images), payload_kb, ttft_ms, total_ms, now_ts),
+            (req_id, base_row["provider_id"], model_id, probe_type, int(has_images), payload_kb, ttft_ms, total_ms, now_ts, user_id),
         )
         await conn.commit()
 
@@ -539,9 +646,10 @@ async def record_model_failure(
     probe_type: str = "inference",
     retry_after_s: int | None = None,
     request_id: str | None = None,
+    user_id: str | None = None,
 ) -> None:
     """
-    Update circuit breaker state respecting error classification:
+    Update circuit breaker state (per-user when `user_id` is passed) respecting error classification:
     - Client errors (400/413/422) do NOT trip upstream circuit breakers.
     - 404/410 marks model deprecated and opens circuit for 900s.
     - 429 opens short 30s (or Retry-After) cooldown after 2+ hits.
@@ -555,15 +663,29 @@ async def record_model_failure(
             "SELECT provider_id, consecutive_failures, circuit_state, status FROM model_registry WHERE model_id = ?",
             (model_id,),
         ) as cur:
-            row = await cur.fetchone()
-        if not row:
+            base_row = await cur.fetchone()
+        if not base_row:
             return
 
-        failures = int(row["consecutive_failures"])
-        new_state = row["circuit_state"]
-        new_status = row["status"]
-        cooldown = 0
+        if user_id:
+            async with conn.execute(
+                "SELECT consecutive_failures, circuit_state, status, cooldown_until, last_probe_at FROM user_model_metrics WHERE user_id = ? AND model_id = ?",
+                (user_id, model_id),
+            ) as cur:
+                um_row = await cur.fetchone()
+            failures = int(um_row["consecutive_failures"]) if um_row else 0
+            new_state = um_row["circuit_state"] if um_row else "CLOSED"
+            new_status = um_row["status"] if um_row else base_row["status"]
+            prev_cooldown = int(um_row["cooldown_until"]) if um_row else 0
+            prev_probe = int(um_row["last_probe_at"]) if um_row else 0
+        else:
+            failures = int(base_row["consecutive_failures"])
+            new_state = base_row["circuit_state"]
+            new_status = base_row["status"]
+            prev_cooldown = 0
+            prev_probe = 0
 
+        cooldown = 0
         if error_code == "NOT_FREE_TIER":
             new_status = "disabled"
             new_state = "OPEN"
@@ -575,7 +697,6 @@ async def record_model_failure(
             cooldown = now_ts + 300
             failures += 1
         elif http_status in (400, 413, 422):
-            # Payload errors do not indicate upstream outage.
             pass
         elif http_status in (404, 410):
             new_status = "deprecated"
@@ -597,41 +718,73 @@ async def record_model_failure(
                 new_state = "OPEN"
                 cooldown = now_ts + 60
 
-        await conn.execute(
-            """
-            UPDATE model_registry
-            SET status = ?,
-                circuit_state = ?,
-                consecutive_failures = ?,
-                cooldown_until = CASE WHEN ? > 0 THEN ? ELSE cooldown_until END,
-                last_probe_at = CASE WHEN ? = 'probe' THEN ? ELSE last_probe_at END,
-                last_http_status = ?,
-                last_error_code = ?
-            WHERE model_id = ?
-            """,
-            (new_status, new_state, failures, cooldown, cooldown, probe_type, now_ts, http_status, error_code, model_id),
-        )
+        if user_id:
+            next_cooldown = cooldown if cooldown > 0 else prev_cooldown
+            next_probe = now_ts if probe_type == "probe" else prev_probe
+            await conn.execute(
+                """
+                INSERT INTO user_model_metrics (
+                    user_id, model_id, status, circuit_state, consecutive_failures,
+                    cooldown_until, last_probe_at, last_http_status, last_error_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, model_id) DO UPDATE SET
+                    status = excluded.status,
+                    circuit_state = excluded.circuit_state,
+                    consecutive_failures = excluded.consecutive_failures,
+                    cooldown_until = CASE WHEN ? > 0 THEN ? ELSE user_model_metrics.cooldown_until END,
+                    last_probe_at = CASE WHEN ? = 'probe' THEN ? ELSE user_model_metrics.last_probe_at END,
+                    last_http_status = excluded.last_http_status,
+                    last_error_code = excluded.last_error_code
+                """,
+                (
+                    user_id, model_id, new_status, new_state, failures,
+                    next_cooldown, next_probe, http_status, error_code,
+                    cooldown, cooldown, probe_type, now_ts,
+                ),
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE model_registry
+                SET status = ?,
+                    circuit_state = ?,
+                    consecutive_failures = ?,
+                    cooldown_until = CASE WHEN ? > 0 THEN ? ELSE cooldown_until END,
+                    last_probe_at = CASE WHEN ? = 'probe' THEN ? ELSE last_probe_at END,
+                    last_http_status = ?,
+                    last_error_code = ?
+                WHERE model_id = ?
+                """,
+                (new_status, new_state, failures, cooldown, cooldown, probe_type, now_ts, http_status, error_code, model_id),
+            )
+
         await conn.execute(
             """
             INSERT INTO provider_health_logs (
                 request_id, provider_id, model_id, probe_type,
-                http_status, outcome, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                http_status, outcome, created_at, user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (req_id, row["provider_id"], model_id, probe_type, http_status, outcome, now_ts),
+            (req_id, base_row["provider_id"], model_id, probe_type, http_status, outcome, now_ts, user_id),
         )
         await conn.commit()
 
 
-async def recent_rpm_count(settings: Settings) -> int:
-    """Count outbound requests dispatched in the trailing 60 seconds."""
+async def recent_rpm_count(settings: Settings, user_id: str | None = None) -> int:
+    """Count outbound requests dispatched in the trailing 60 seconds (scoped to user_id when given)."""
     cutoff = int(time.time()) - 60
     async with get_db(settings.db_path) as conn:
-        async with conn.execute(
-            "SELECT COUNT(*) AS cnt FROM provider_health_logs WHERE created_at >= ?",
-            (cutoff,),
-        ) as cur:
-            row = await cur.fetchone()
+        if user_id:
+            cur = await conn.execute(
+                "SELECT COUNT(*) AS cnt FROM provider_health_logs WHERE created_at >= ? AND user_id = ?",
+                (cutoff, user_id),
+            )
+        else:
+            cur = await conn.execute(
+                "SELECT COUNT(*) AS cnt FROM provider_health_logs WHERE created_at >= ?",
+                (cutoff,),
+            )
+        row = await cur.fetchone()
     return int(row["cnt"]) if row else 0
 
 
@@ -639,30 +792,47 @@ async def probe_next_stale_model(
     settings: Settings,
     client: httpx.AsyncClient,
     api_key: str | None = None,
+    user_id: str | None = None,
 ) -> dict[str, Any] | None:
     """
-    Perform a single staggered, 1-token minimal latency probe on the stalest
-    enabled NVIDIA model—yielding whenever live user traffic approaches NIM RPM limits.
+    Perform a single staggered, 1-token minimal latency probe using ONLY the user's API key
+    (never a server key), updating only that user's metrics when `user_id` is supplied.
     """
-    effective_key = (api_key or settings.nvidia_api_key or "").strip()
+    effective_key = (api_key or "").strip()
     if not effective_key:
         return None
-    if await recent_rpm_count(settings) >= settings.latency_probe_pause_rpm:
+    if await recent_rpm_count(settings, user_id=user_id) >= settings.latency_probe_pause_rpm:
         return {"skipped": "high_live_rpm"}
 
     now_ts = int(time.time())
     async with get_db(settings.db_path) as conn:
-        async with conn.execute(
-            """
-            SELECT * FROM model_registry
-            WHERE status IN ('active', 'unverified')
-              AND (circuit_state != 'OPEN' OR cooldown_until <= ?)
-            ORDER BY last_probe_at ASC, tier_priority ASC
-            LIMIT 1
-            """,
-            (now_ts,),
-        ) as cur:
-            row = await cur.fetchone()
+        if user_id:
+            async with conn.execute(
+                """
+                SELECT m.model_id, m.display_name
+                FROM model_registry m
+                LEFT JOIN user_model_metrics um
+                    ON um.model_id = m.model_id AND um.user_id = ?
+                WHERE COALESCE(um.status, m.status) IN ('active', 'unverified')
+                  AND (COALESCE(um.circuit_state, 'CLOSED') != 'OPEN' OR COALESCE(um.cooldown_until, 0) <= ?)
+                ORDER BY COALESCE(um.last_probe_at, 0) ASC, m.tier_priority ASC
+                LIMIT 1
+                """,
+                (user_id, now_ts),
+            ) as cur:
+                row = await cur.fetchone()
+        else:
+            async with conn.execute(
+                """
+                SELECT model_id, display_name FROM model_registry
+                WHERE status IN ('active', 'unverified')
+                  AND (circuit_state != 'OPEN' OR cooldown_until <= ?)
+                ORDER BY last_probe_at ASC, tier_priority ASC
+                LIMIT 1
+                """,
+                (now_ts,),
+            ) as cur:
+                row = await cur.fetchone()
 
     if not row:
         return None
@@ -692,6 +862,7 @@ async def probe_next_stale_model(
                 ttft_ms=elapsed_ms,
                 total_ms=elapsed_ms,
                 probe_type="probe",
+                user_id=user_id,
             )
             return {"model_id": model_id, "display_name": display_name, "status": "ok", "latency_ms": elapsed_ms}
 
@@ -715,6 +886,7 @@ async def probe_next_stale_model(
             outcome="probe_degraded" if is_degraded else ("probe_paid_only" if is_paid_only else "probe_http_error"),
             probe_type="probe",
             retry_after_s=retry_after,
+            user_id=user_id,
         )
         return {
             "model_id": model_id,
@@ -730,6 +902,7 @@ async def probe_next_stale_model(
             error_code=type(exc).__name__,
             outcome="probe_network_error",
             probe_type="probe",
+            user_id=user_id,
         )
         return {"model_id": model_id, "display_name": display_name, "status": "network_error", "latency_ms": None, "detail": str(exc)}
 
@@ -737,13 +910,20 @@ async def probe_next_stale_model(
 _STATIC_CATALOG_PATH = Path(__file__).resolve().parent / "verified_nim_models.json"
 
 
-def _runtime_catalog_path(settings: Settings) -> Path:
+def _runtime_catalog_path(settings: Settings, user_id: str | None = None) -> Path:
+    if user_id:
+        safe_uid = "".join(ch for ch in user_id if ch.isalnum() or ch in ("-", "_")) or "user"
+        return (settings.data_dir / f"verified_nim_models_{safe_uid}.json").resolve()
     return (settings.data_dir / "verified_nim_models.json").resolve()
 
 
-def load_verified_catalog_report(settings: Settings) -> dict[str, Any]:
-    """Load latest verified free-tier vs non-free/excluded NIM model report."""
-    for candidate in (_runtime_catalog_path(settings), _STATIC_CATALOG_PATH):
+def load_verified_catalog_report(settings: Settings, user_id: str | None = None) -> dict[str, Any]:
+    """Load latest verified free-tier vs non-free/excluded NIM model report (per-user if present)."""
+    candidates = [_runtime_catalog_path(settings, user_id=user_id)]
+    if user_id:
+        candidates.append(_runtime_catalog_path(settings, user_id=None))
+    candidates.append(_STATIC_CATALOG_PATH)
+    for candidate in candidates:
         if candidate.is_file():
             try:
                 return json.loads(candidate.read_text(encoding="utf-8"))
@@ -756,21 +936,22 @@ async def probe_all_working_models(
     settings: Settings,
     client: httpx.AsyncClient,
     api_key: str | None = None,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """
-    Sequentially ping all active models with gentle pacing, classify non-free/error responses,
-    update verified_nim_models.json, and keep working models sorted lowest ping first.
+    Sequentially ping all active models strictly using the user's API key (zero server fallback),
+    updating per-user latencies and verified report without affecting other users.
     """
-    effective_key = (api_key or settings.nvidia_api_key or "").strip()
+    effective_key = (api_key or "").strip()
     if not effective_key:
-        return {"skipped": "no_api_key", **load_verified_catalog_report(settings)}
+        return {"skipped": "no_api_key", **load_verified_catalog_report(settings, user_id=user_id)}
 
-    ranked = await list_ranked_models(settings, include_disabled=True)
+    ranked = await list_ranked_models(settings, include_disabled=True, user_id=user_id)
     candidates = [m for m in ranked if m.status in ("active", "unverified")]
     working_entries: list[dict[str, Any]] = []
     excluded_map: dict[str, dict[str, Any]] = {
         item["model_id"]: dict(item)
-        for item in load_verified_catalog_report(settings).get("excluded_non_free_or_error_models", [])
+        for item in load_verified_catalog_report(settings, user_id=user_id).get("excluded_non_free_or_error_models", [])
         if isinstance(item, dict) and item.get("model_id")
     }
 
@@ -796,7 +977,7 @@ async def probe_all_working_models(
             )
             elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
             if resp.status_code == 200:
-                await record_model_success(settings, m.model_id, ttft_ms=elapsed_ms, total_ms=elapsed_ms, probe_type="probe")
+                await record_model_success(settings, m.model_id, ttft_ms=elapsed_ms, total_ms=elapsed_ms, probe_type="probe", user_id=user_id)
                 excluded_map.pop(m.model_id, None)
                 working_entries.append(
                     {
@@ -813,7 +994,7 @@ async def probe_all_working_models(
                 is_paid = resp.status_code in (402, 403) or "free tier" in snippet.lower() or "credit" in snippet.lower()
                 is_degraded = resp.status_code == 400 and ("degraded" in snippet.lower() or "cannot be invoked" in snippet.lower())
                 err_code = "NOT_FREE_TIER" if is_paid else ("HTTP_400_DEGRADED" if is_degraded else f"HTTP_{resp.status_code}")
-                await record_model_failure(settings, m.model_id, resp.status_code, err_code, "probe_sweep_error", probe_type="probe")
+                await record_model_failure(settings, m.model_id, resp.status_code, err_code, "probe_sweep_error", probe_type="probe", user_id=user_id)
                 excluded_map[m.model_id] = {
                     "model_id": m.model_id,
                     "http_status": resp.status_code,
@@ -821,7 +1002,7 @@ async def probe_all_working_models(
                     "reason": f"Explicitly rejected or non-free tier (HTTP {resp.status_code}): {snippet}",
                 }
         except httpx.HTTPError as exc:
-            await record_model_failure(settings, m.model_id, None, type(exc).__name__, "probe_sweep_network", probe_type="probe")
+            await record_model_failure(settings, m.model_id, None, type(exc).__name__, "probe_sweep_network", probe_type="probe", user_id=user_id)
             excluded_map[m.model_id] = {
                 "model_id": m.model_id,
                 "http_status": None,
@@ -836,7 +1017,7 @@ async def probe_all_working_models(
         "working_free_models": working_entries,
         "excluded_non_free_or_error_models": list(excluded_map.values()),
     }
-    runtime_path = _runtime_catalog_path(settings)
+    runtime_path = _runtime_catalog_path(settings, user_id=user_id)
     runtime_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = runtime_path.with_suffix(".tmp")
     tmp_path.write_text(json.dumps(report, indent=2), encoding="utf-8")

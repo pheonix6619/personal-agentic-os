@@ -32,6 +32,9 @@ class ConversationCatalogUseCase @Inject constructor(
 
     suspend fun delete(conversationId: String) =
         chatRepository.deleteConversation(conversationId)
+
+    suspend fun selectBranch(conversationId: String, messageId: String): Pair<Conversation, List<ChatMessage>> =
+        chatRepository.selectBranch(conversationId, messageId)
 }
 
 class UploadAttachmentUseCase @Inject constructor(
@@ -50,6 +53,9 @@ class StreamConversationTurnUseCase @Inject constructor(
         selectedModel: String?,
         replaceAssistantId: String?,
         promptLayers: ComposedPromptLayers? = null,
+        editMessageId: String? = null,
+        enableTools: Boolean = true,
+        enableThinking: Boolean = true,
     ): Flow<SseStreamEvent> = chatRepository.streamChatMessage(
         conversationId = conversationId,
         content = content,
@@ -57,6 +63,9 @@ class StreamConversationTurnUseCase @Inject constructor(
         selectedModel = selectedModel,
         replaceAssistantId = replaceAssistantId,
         promptLayers = promptLayers,
+        editMessageId = editMessageId,
+        enableTools = enableTools,
+        enableThinking = enableThinking,
     )
 
     fun streamAgent(
@@ -64,11 +73,15 @@ class StreamConversationTurnUseCase @Inject constructor(
         goal: String,
         selectedModel: String?,
         promptLayers: ComposedPromptLayers? = null,
+        enableTools: Boolean = true,
+        enableThinking: Boolean = true,
     ): Flow<SseStreamEvent> = chatRepository.streamAgentTask(
         conversationId = conversationId,
         goal = goal,
         selectedModel = selectedModel,
         promptLayers = promptLayers,
+        enableTools = enableTools,
+        enableThinking = enableThinking,
     )
 
     fun resolveApproval(

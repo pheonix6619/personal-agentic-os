@@ -15,34 +15,32 @@ from .cleanup import cleanup_expired_files
 from .config import Settings, get_settings
 from .db import init_db
 from .models_registry import DEFAULT_MODELS, list_ranked_models, probe_next_stale_model, seed_default_models
-from .routes import auth, conversations, extensions, files, health, memory, models, ota, tasks, workspace
+from .routes import auth, conversations, extensions, files, health, memory, models, ota, personas, tasks, workspace
 from .security import limiter
 
 
 async def _latency_probe_loop(settings: Settings, client: httpx.AsyncClient) -> None:
-    """Initial staggered boot sweep for unprobed free models, then slow periodic refresh."""
-    await asyncio.sleep(3)
-    # Initial boot sweep for models never probed yet (spaced 2.5s apart to respect 40 RPM)
-    for _ in range(len(DEFAULT_MODELS)):
-        try:
-            ranked = await list_ranked_models(settings)
-            if not any(m.last_probe_at == 0 for m in ranked):
-                break
-            await probe_next_stale_model(settings, client)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            pass
-        await asyncio.sleep(2.5)
+    """Staggered per-user latency prober using ONLY each user's own encrypted NVIDIA NIM key."""
+    from .db import get_db
+    from .security import resolve_user_nvidia_api_key
 
+    await asyncio.sleep(3)
     while True:
-        await asyncio.sleep(settings.latency_probe_interval_s)
         try:
-            await probe_next_stale_model(settings, client)
+            async with get_db(settings.db_path) as conn:
+                async with conn.execute("SELECT DISTINCT user_id FROM user_api_keys WHERE provider_id = 'nvidia_nim'") as cur:
+                    user_rows = await cur.fetchall()
+            for urow in user_rows:
+                uid = urow["user_id"]
+                ukey, _ = await resolve_user_nvidia_api_key(settings, uid)
+                if ukey:
+                    await probe_next_stale_model(settings, client, api_key=ukey, user_id=uid)
+                    await asyncio.sleep(2.5)
         except asyncio.CancelledError:
             raise
         except Exception:
             pass
+        await asyncio.sleep(settings.latency_probe_interval_s)
 
 
 async def _file_cleanup_loop(settings: Settings) -> None:
@@ -76,7 +74,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         app.state.http_client = http_client
 
         probe_task: asyncio.Task | None = None
-        if settings.enable_latency_probe and settings.nvidia_api_key:
+        if settings.enable_latency_probe:
             probe_task = asyncio.create_task(_latency_probe_loop(settings, http_client))
         cleanup_task: asyncio.Task | None = asyncio.create_task(_file_cleanup_loop(settings))
 
@@ -107,6 +105,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(tasks.router)
     app.include_router(workspace.router)
     app.include_router(extensions.router)
+    app.include_router(personas.router)
     app.include_router(ota.router)
 
     if settings.static_dir and Path(settings.static_dir).is_dir():

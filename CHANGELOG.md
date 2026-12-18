@@ -1,0 +1,83 @@
+# Changelog
+
+Versioning rule:
+- Every individual feature increment receives a `+0.0.1` (`x.x.1`) bump.
+- Every bundled milestone release receives a `+0.1.0` (`x.1`) bump.
+
+## [1.9.0] - 2026-12-18 (`versionCode = 16`)
+Automated Pipeline, Strix Security Gate, Transport Hardening & Web Parity Release:
+
+- **Automated CI & Strix Cybersecurity Gate (`.github/workflows/ci-and-strix.yml`, `.agents/rules/strix-predeploy.md`, `scripts/verify_local.sh`):**
+  - Added multi-job CI workflow gating PRs and releases on secret hygiene, `ruff` + `pytest`, `vitest` + `vite build` entry-chunk budget (`< 300 kB`), Android unit tests, Playwright E2E, and headless Strix pentesting (`strix -n -t ./ --scan-mode quick --max-budget 10`).
+  - Added `scripts/verify_local.sh` for fast local pre-push checks across secret hygiene, backend `pytest`, frontend `vitest` + bundle verification, and optional `--with-android`.
+- **Transport Hardening & Automated SQLite Backups (`deploy/Caddyfile`, `deploy/setup_ubuntu.sh`, `deploy/backup_sqlite.sh`, `deploy/agentic-os-backup.*`):**
+  - Added HTTP security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`) and optional domain HTTPS (`AOS_DOMAIN` -> automatic TLS + `COOKIE_SECURE=true`) in `setup_ubuntu.sh`.
+  - Added online `.backup` SQLite snapshots (`backup_sqlite.sh`) with gzip compression, `agenticos` ownership, 7-day rolling retention, and daily `systemd` timer (`agentic-os-backup.timer`).
+- **Modular Web PWA, Bundle Code-Splitting & Feature Parity (`frontend/src/`, `vite.config.js`):**
+  - Split monolithic `App.svelte` into focused components (`ComposerDock.svelte`, `PersonasModal.svelte`, `SourcesModal.svelte`, `PromptTreeModal.svelte`, `ActivityWindow.svelte`) and pure helpers (`promptTree.js`).
+  - Added Rollup `manualChunks` splitting `katex`, `highlight.js`, and `marked`/`dompurify` into cached chunks (`index` entry reduced cleanly below `200 kB`).
+  - Wired `/api/personas/*` (persistent `activePersonaId`, evolution approval, 1-tap rollback) and **PDF / Document** upload into the unified Clip (`📎`) attachment menu.
+- **Automated Frontend Unit, Playwright E2E & Android Compose UI Test Suites:**
+  - Added `vitest` unit tests (`frontend/src/lib/__tests__/frontendCore.test.js`), Playwright E2E harness (`frontend/playwright.config.js`, `frontend/tests/e2e.spec.mjs`), and Android Jetpack Compose UI tests (`android/app/src/androidTest/java/com/agenticos/app/AosComposeUiTest.kt`).
+
+## [1.8.0] - 2026-12-18 (`versionCode = 15`)
+Feature & UX Milestone Release (incremental over `1.7.0`):
+
+- **Compact Reference Visualization (`AosAgentTelemetry.kt`, `WorkspaceScreen.kt`, `App.svelte`):**
+  - Compressed inline citation cards into an ultra-minimal `"N sources"` chip with overlapping domain initial badges (hiding verbose URLs and snippets inline).
+  - Tapping the chip opens a modal Sources sheet showing domain pills, full titles, snippets, and clickable external URLs.
+- **Unified Composer Controls & Attachment Sheet (`AosComposerDock.kt`, `AosAttachmentSheet.kt`, `PreferencesStore.kt`, `App.svelte`):**
+  - Replaced separate Camera, Gallery, and PDF buttons with a single clip (`📎`) attachment sheet integrating recent Photo Gallery previews (when media permission is granted), Photo Picker, Camera, and PDF / Doc upload.
+  - Replaced the separate Chat / Agent mode toggle with persistent **Think** (`thinkingEnabled`) and **Tools** (`toolsEnabled`) toggles directly in the composer; complex multi-step prompts automatically route to `/api/tasks/stream` when **Tools** is enabled.
+- **Inline Edit, Copy & Resend Ergonomics (`WorkspaceViewModel.kt`, `WorkspaceScreen.kt`, `App.svelte`):**
+  - Removed the Clear button completely across composer and message views.
+  - Added an **Edit** (pencil icon) button beside **Copy** on user message capsules supporting inline prompt editing (`Save & Regenerate` / `Cancel`).
+  - Placed **Copy** on the far left of the assistant footer and **Resend** (shown on `partial_interrupted`, `failed`, or `cancelled` turns) on the far right.
+- **Scrollable Activity Window & Auto-Collapse (`AosAgentTelemetry.kt`, `App.svelte`):**
+  - Unified Thinking and Tool execution telemetry into a compact bounded (`~132.dp` Android / `max-h-36` Web) scrollable live activity window across *Thinking*, *Searching*, *Executing tools*, and *Processing information* states, automatically collapsing into a 1-line summary link when streaming finishes.
+- **Tree-Based Prompt Parsing & Conversation Branching (`db.py`, `context_manager.py`, `conversations.py`, `PromptTreeModels.kt`, `PromptTreeCard.kt`):**
+  - Added SQLite Schema v9 tree columns (`parent_message_id`, `branch_group_id`, `branch_index`, `is_active_branch`, `prompt_tree_json`) and `POST /api/conversations/{conv_id}/branches/select` so edited prompts preserve sibling subtrees (`< 1/N >` branch switcher).
+  - Added `build_prompt_tree` / `PromptTreeParser` to structure prompts into root intent and subtask branches, viewable via the `"Tree"` modal sheet.
+- **Active Persona Persistence (`LocalPersonalityStore.kt`, `WorkspaceViewModel.kt`):**
+  - Preserved the user's last actively selected persona permanently across restarts, syncs, and new conversations by removing automatic default resets.
+
+## [1.7.0] - 2026-12-18 (`versionCode = 14`)
+Intelligence, Context Optimization, Visualization & Chat UX Milestone Release:
+
+- **Dual-Mode Chat Agent & Agentic Separation (`gateway.py`, `conversations.py`, `agent.py`, `tools.py`):**
+  - **Chat Agent:** Answers direct queries in a single fast streaming pass while supporting optional Tier-1 tools (`web_search`, `web_fetch`, `web_fetch_batch`, `memory_search`, `document_search`, `github_analyze`, `render_html_visual`) up to `CHAT_MAX_TOOL_ROUNDS = 3` cleanly, never exposing Agent-only shell/file-write tools.
+  - **Agentic Mode:** Explicit autonomous loop (`Plan -> Act -> Observe -> Verify`) with retry/duplicate loop limits (`AGENT_MAX_TOOL_RETRIES = 2`), structured `task_progress` SSE telemetry (`completed`, `failed`, `pending`), Tier-3 HITL approvals, and cancellation safety.
+- **Selective Context Manager & Token Observability (`context_manager.py`, `memory.py`):**
+  - Added provider-independent intent classifier (`multi_step_agent`, `document_related`, `research`, `data_analysis`, `coding_assistance`, `technical_explanation`, `general_conversation`), selective memory gating, deduplicated top-K document chunk retrieval across uploaded digests, and configurable token budgets (`MAX_CONTEXT_TOKENS = 16384`, `RESERVED_RESPONSE_TOKENS = 2048`).
+  - Emits safe `context_stats` metrics (`intent`, `system_prompt_tokens`, `history_tokens`, `memory_tokens`, `document_tokens`, `total_input_tokens`, `token_budget`, `retrieved_document_count`, `context_retrieval_ms`) without exposing private system prompts.
+- **Unified `aos-viz` Visualization Engine (`MarkdownParser.kt`, `AosVisualizerSandbox.kt`, `AosCanvasChartCard.kt`, `frontend/src/lib/markdown.js`):**
+  - Supports structured `aos-viz` JSON envelopes (`mermaid`, `svg`, `chart`, `slides`, `html`) alongside dedicated fences with strict CSP / SVG sanitization, malformed fallback, dark/light themes, and one-tap **Copy source** (`"Copied"`) buttons.
+- **Single-Lifecycle Request States & Message Copy (`ChatModels.kt`, `WorkspaceViewModel.kt`, `WorkspaceScreen.kt`, `AosAgentTelemetry.kt`, `App.svelte`):**
+  - Replaced dual simultaneous Thinking + Responding indicators with mutually-exclusive `RequestLifecycleState` (`IDLE -> PREPARING -> THINKING -> TOOL_EXECUTION -> RESPONDING -> COMPLETED / CANCELLED / FAILED`).
+  - Added Copy controls with temporary `"Copied"` confirmation and clipboard fallback/error handling to both user prompt bubbles and assistant responses.
+
+## [1.6.0] - 2026-12-18 (`versionCode = 13`)
+Visual, Canvas & Agent-Reach Milestone Release (Phases 1–5 bundled over `1.5.1`, including `1.5.2`–`1.5.6` increments):
+
+- **`1.5.2` — Agent-Reach Web Skill (`backend/app/web_reach.py`):** Multi-backend `reach_search` (Exa MCP highlights + DDGS + Wikipedia), 5-tier SSRF-safe `reach_fetch` (GitHub raw, Reddit JSON, YouTube transcripts, JSON-LD/semantic DOM extraction, Jina Reader, Exa, fresh open-web search recovery), and checklist **`web_fetch_batch`** (`75%` gate + automatic search recovery).
+- **`1.5.3` — Smart Visual Gating & Python Trace Verification (`conversations.py`, `tools.py`, `agent.py`):** Removed sticky `has_recent_html_viz` carry-over and `"output of code"` false chart triggers; added `3-Part Explanation Balance` guidance and `build_algorithm_trace` tool inside `_run_in_bwrap`.
+- **`1.5.4` — Resilient `repairJson` & Stream-Safe Parsing (`MarkdownParser.kt`, `AosMessageBlocks.kt`):** Added `repairJson()` (comments, smart quotes, trailing commas, truncated JSON salvage) and `isStreaming` handling so truncated blocks never get stuck on loading placeholders.
+- **`1.5.5` — Typed `aos-slides` Tracers & Manual Stepping (`ChatModels.kt`, `AosSlidesVisualizer.kt`):** Added `array + pointers`, `2D grid`, and Compose `Canvas` `nodes + edges` stages, defaulting playback to manual-first (`isPlaying = false`, `3500L` ms opt-in).
+- **`1.5.6` — Adaptive Tables, Native Compose `Canvas` Charts (`aos-chart`) & Offline `Mermaid`:** Dynamic `68.dp..224.dp` column widths + `tnum` numerals (`AosMessageBlocks.kt`), pure Compose `Canvas` bar/line/pie/donut renderer (`AosCanvasChartCard.kt`), and nonce-locked offline `mermaid@10.9.3` WebView (`HtmlSvgSanitizer.kt`, `AosVisualizerSandbox.kt`).
+
+## [1.5.1] - 2026-12-18 (`versionCode = 12`)
+Hotfix Release (`+0.0.1` fixes for Agent memory, slides rendering, tool telemetry, & Stark persona cleanup):
+
+- **Agent Multi-Turn Context & Persona Guard:** Loaded prior `messages` into `run_agent_task` (`agent.py`) so follow-ups like `"explain in words"` and `"??"` remember previous turns in Agent mode; replaced literal example numbers in `ultron.md` so exemplars never leak as answers.
+- **`aos-slides` Prompt Gating & Resilient Parser:** Prohibited `aos-slides` for ordinary point lists (`agent.py`, `conversations.py`), included the exact JSON schema in `AGENT_SYSTEM_PROMPT`, and hardened `MarkdownBlockParser.parseSlidesJson` + `SlideStageContent` for alternate keys (`heading`, `text`, `content`, `points`, `steps`) while rejecting empty `"Step 1"` shells.
+- **Tool Telemetry Accuracy & Search Resilience:** Flagged string-returned search/fetch errors as `"error"` instead of `"completed"`, stripped `<untrusted_*>` XML wrappers from tool UI previews (`agent.py`, `AosAgentTelemetry.kt`), updated skeleton status to show `Running <tool>…` (`WorkspaceScreen.kt`), and added multi-backend `DDGS` fallback in `tool_web_search`.
+- **Legacy Preset Removal:** Removed generic built-in avatars (`friendly`, `professional`, `concise`, `teacher`, `technical`, `creative`, `critical`, `custom_starter`), leaving J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., Tony Stark, Deadpool, and Ultron with `"jarvis"` as default.
+
+## [1.5.0] - 2026-12-17 (`versionCode = 11`)
+Overall Personalities & Privacy Isolation Release (from `1.4.0`, rolled up across `+0.0.1` feature increments):
+
+- **`1.4.1` — Markdown `.md` Personas & Self-Evolution Engine:** Added YAML-frontmatter `.md` persona store (`jarvis.md`, `friday.md`, `edith.md`, `tony_stark.md`, `ultron.md`, `deadpool.md`), 0-metadata-token compiler (`<= 3,000` chars), bounded per-persona `temperature_hint` (`0.20–0.70`), SQLite Schema v8 (`user_personas`, `persona_evolution_log`), post-turn cue analysis with protected-core locks, approval queue for major shifts, and 1-tap rollback (`/api/personas/**`).
+- **`1.4.2` — Per-User API Key Enforcement & Ping Isolation:** Removed server NVIDIA NIM key fallback (`require_user_api_key = True`, `server_fallback_available = False` in backend & Android DTOs). Scoped `/api/models/probe`, `/api/models/probe-all`, background prober, and `user_model_metrics` latency/circuit breakers per `(user_id, model_id)`.
+- **`1.4.3` — Memory Trust Upgrade:** Wrapped injected memories in non-binding `<user_memory_context>` tags with `confidence` and `updated_at` metadata, ranking retrieval by confidence + recency alongside BM25.
+- **`1.4.4` — Single-Asterisk `*text*` Bold Headings & Stark Accent Sync:** Extended `MarkdownBlockParser` and `AosMessageBlocks` for `*Heading*` blocks and inline `*bold*` spans while preserving math expressions, plus wired Stark/AI accents into `AccentPalette` / `Theme` and added Traits & Self-Evolution controls in Settings.
+- **`1.4.5` — Qwen-Style Live Thinking Animation:** Upgraded `AosAgentNarrationBar` with a 4–5 line auto-scrolling peek window and vertical alpha fade during live reasoning streaming.

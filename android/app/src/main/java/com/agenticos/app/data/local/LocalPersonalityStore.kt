@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.agenticos.app.domain.model.AssistantPersonality
 import com.agenticos.app.domain.model.BuiltInPersonalities
+import com.agenticos.app.domain.model.EvolutionLogEntry
 import com.agenticos.app.domain.model.LocalPersonalityConfig
 import com.agenticos.app.domain.model.ResponseStylePreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -52,9 +53,12 @@ class LocalPersonalityStore @Inject constructor(
         }
     }
 
+    /** Preserves user-chosen active persona; only falls back if active ID was deleted. */
     suspend fun applyDefaultForNewChat() {
         updateConfig { cfg ->
-            if (cfg.personalities.any { it.id == cfg.defaultPersonalityId }) {
+            if (cfg.personalities.any { it.id == cfg.activePersonalityId }) {
+                cfg
+            } else if (cfg.personalities.any { it.id == cfg.defaultPersonalityId }) {
                 cfg.copy(activePersonalityId = cfg.defaultPersonalityId)
             } else {
                 cfg
@@ -157,6 +161,36 @@ class LocalPersonalityStore @Inject constructor(
         return normalized
     }
 
+    suspend fun mergeRemotePersonas(
+        remotePersonas: List<AssistantPersonality>,
+        remoteLogs: List<EvolutionLogEntry>,
+    ) {
+        updateConfig { cfg ->
+            val remoteById = remotePersonas.associateBy { it.id }
+            val mergedBuiltIns = BuiltInPersonalities.all.map { base ->
+                remoteById[base.id]?.let { remote ->
+                    base.copy(
+                        name = remote.name,
+                        description = remote.description,
+                        instructions = remote.instructions.ifBlank { base.instructions },
+                        uiAccentHex = remote.uiAccentHex,
+                        temperatureHint = remote.temperatureHint,
+                        sliders = remote.sliders,
+                        rawMarkdown = remote.rawMarkdown,
+                        pendingEvolutions = remote.pendingEvolutions,
+                    )
+                } ?: base
+            }
+            val builtInIds = BuiltInPersonalities.all.map { it.id }.toSet()
+            val remoteExtras = remotePersonas.filter { it.id !in builtInIds }
+            val localExtras = cfg.personalities.filter { !it.isBuiltIn && it.id !in remoteById.keys }
+            cfg.copy(
+                personalities = mergedBuiltIns + remoteExtras + localExtras,
+                evolutionLogs = remoteLogs,
+            )
+        }
+    }
+
     private suspend fun updateConfig(transform: (LocalPersonalityConfig) -> LocalPersonalityConfig) {
         context.personalityDataStore.edit { store ->
             val current = decodeConfig(store[configKey])
@@ -173,8 +207,19 @@ class LocalPersonalityStore @Inject constructor(
     }
 
     private fun normalizeConfig(cfg: LocalPersonalityConfig): LocalPersonalityConfig {
+        val existingBuiltIns = cfg.personalities.filter { it.isBuiltIn }.associateBy { it.id }
+        val builtIns = BuiltInPersonalities.all.map { base ->
+            existingBuiltIns[base.id]?.let { existing ->
+                base.copy(
+                    instructions = existing.instructions.ifBlank { base.instructions },
+                    sliders = existing.sliders.ifEmpty { base.sliders },
+                    rawMarkdown = existing.rawMarkdown.ifBlank { base.rawMarkdown },
+                    pendingEvolutions = existing.pendingEvolutions,
+                )
+            } ?: base
+        }
         val customOnly = cfg.personalities.filter { !it.isBuiltIn }.distinctBy { it.id }
-        val merged = BuiltInPersonalities.all + customOnly
+        val merged = builtIns + customOnly
         val validIds = merged.map { it.id }.toSet()
         val active = if (cfg.activePersonalityId in validIds) cfg.activePersonalityId else BuiltInPersonalities.all.first().id
         val defId = if (cfg.defaultPersonalityId in validIds) cfg.defaultPersonalityId else BuiltInPersonalities.all.first().id

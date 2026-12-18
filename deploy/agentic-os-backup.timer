@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily SQLite Snapshot Timer for Personal Agentic OS
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -36,6 +36,8 @@ class PreferencesStore @Inject constructor(
         val reducedMotionOverride = booleanPreferencesKey("reduced_motion_override")
         val selectedModelId = stringPreferencesKey("selected_model_id")
         val agentModeEnabled = booleanPreferencesKey("agent_mode_default_chat_v1")
+        val thinkingEnabled = booleanPreferencesKey("thinking_enabled_v18")
+        val toolsEnabled = booleanPreferencesKey("tools_enabled_v18")
         val tutorialCompleted = booleanPreferencesKey("tutorial_completed_v13")
         val encryptedSessionCookie = stringPreferencesKey("enc_session_cookie")
         val encryptedCsrfToken = stringPreferencesKey("enc_csrf_token")
@@ -62,6 +64,8 @@ class PreferencesStore @Inject constructor(
             reducedMotionOverride = prefs[Keys.reducedMotionOverride] ?: false,
             selectedModelId = prefs[Keys.selectedModelId] ?: "auto",
             agentModeEnabled = prefs[Keys.agentModeEnabled] ?: false,
+            thinkingEnabled = prefs[Keys.thinkingEnabled] ?: true,
+            toolsEnabled = prefs[Keys.toolsEnabled] ?: true,
             tutorialCompleted = prefs[Keys.tutorialCompleted] ?: false,
         )
     }
@@ -77,6 +81,8 @@ class PreferencesStore @Inject constructor(
                 reducedMotionOverride = prefs[Keys.reducedMotionOverride] ?: false,
                 selectedModelId = prefs[Keys.selectedModelId] ?: "auto",
                 agentModeEnabled = prefs[Keys.agentModeEnabled] ?: false,
+                thinkingEnabled = prefs[Keys.thinkingEnabled] ?: true,
+                toolsEnabled = prefs[Keys.toolsEnabled] ?: true,
                 tutorialCompleted = prefs[Keys.tutorialCompleted] ?: false,
             )
             val updated = transform(current)
@@ -88,6 +94,8 @@ class PreferencesStore @Inject constructor(
             prefs[Keys.reducedMotionOverride] = updated.reducedMotionOverride
             prefs[Keys.selectedModelId] = updated.selectedModelId.ifBlank { "auto" }
             prefs[Keys.agentModeEnabled] = updated.agentModeEnabled
+            prefs[Keys.thinkingEnabled] = updated.thinkingEnabled
+            prefs[Keys.toolsEnabled] = updated.toolsEnabled
             prefs[Keys.tutorialCompleted] = updated.tutorialCompleted
         }
     }

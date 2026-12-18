@@ -71,6 +71,9 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.OpenImportExportDialog -> openImportExportDialog(event.show)
             is SettingsUiEvent.ImportExportDraftChanged -> _state.update { it.copy(importExportDraft = event.value) }
             SettingsUiEvent.ImportPersonalityJson -> importPersonalityJson()
+            SettingsUiEvent.SyncPersonas -> syncPersonas(userInitiated = true)
+            is SettingsUiEvent.ResolveEvolution -> resolveEvolution(event.personaId, event.logId, event.approve)
+            is SettingsUiEvent.RollbackEvolution -> rollbackEvolution(event.personaId, event.logId)
 
             is SettingsUiEvent.SystemPromptChanged -> _state.update { it.copy(systemPrompt = event.value, statusMessage = null) }
             is SettingsUiEvent.DefaultModeChanged -> _state.update { it.copy(defaultMode = event.mode, statusMessage = null) }
@@ -299,6 +302,7 @@ class SettingsViewModel @Inject constructor(
             runCatching { profileSecurity.fetchMe() }.onSuccess { user ->
                 _state.update { it.copy(currentUser = user) }
             }
+            runCatching { personalityManager.syncFromRemote() }
             try {
                 val ext = prefsAndExtensions.fetchExtensions()
                 _state.update {
@@ -322,6 +326,47 @@ class SettingsViewModel @Inject constructor(
                 }
             }
             testHealth()
+        }
+    }
+
+    private fun syncPersonas(userInitiated: Boolean) {
+        viewModelScope.launch {
+            runCatching { personalityManager.syncFromRemote() }
+                .onSuccess {
+                    if (userInitiated) {
+                        _state.update { it.copy(statusMessage = "Personas & evolution logs synced", errorMessage = null) }
+                    }
+                }
+                .onFailure { err ->
+                    if (userInitiated) {
+                        _state.update { it.copy(errorMessage = err.message ?: "Failed to sync personas") }
+                    }
+                }
+        }
+    }
+
+    private fun resolveEvolution(personaId: String, logId: String, approve: Boolean) {
+        viewModelScope.launch {
+            runCatching { personalityManager.resolveEvolution(personaId, logId, approve) }
+                .onSuccess {
+                    val label = if (approve) "Approved trait adjustment" else "Rejected trait adjustment"
+                    _state.update { it.copy(statusMessage = label, errorMessage = null) }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(errorMessage = err.message ?: "Failed to resolve evolution") }
+                }
+        }
+    }
+
+    private fun rollbackEvolution(personaId: String, logId: String?) {
+        viewModelScope.launch {
+            runCatching { personalityManager.rollbackEvolution(personaId, logId) }
+                .onSuccess {
+                    _state.update { it.copy(statusMessage = "Reverted trait adjustment", errorMessage = null) }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(errorMessage = err.message ?: "Unable to rollback evolution") }
+                }
         }
     }
 

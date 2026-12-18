@@ -2,7 +2,7 @@ package com.agenticos.app.domain.model
 
 import kotlinx.serialization.Serializable
 
-/** Single assistant personality definition stored locally on the device. */
+/** Single assistant personality definition stored locally & synced from backend `.md`. */
 @Serializable
 data class AssistantPersonality(
     val id: String,
@@ -11,6 +11,24 @@ data class AssistantPersonality(
     val instructions: String,
     val isBuiltIn: Boolean = false,
     val updatedAt: Long = 0L,
+    val uiAccentHex: String = "#34D399",
+    val temperatureHint: Double = 0.45,
+    val sliders: Map<String, Float> = emptyMap(),
+    val rawMarkdown: String = "",
+    val pendingEvolutions: Int = 0,
+)
+
+/** Self-evolution slider drift or pending proposal entry synced from backend. */
+@Serializable
+data class EvolutionLogEntry(
+    val id: String,
+    val personaId: String,
+    val sliderKey: String,
+    val oldVal: Float,
+    val newVal: Float,
+    val reason: String,
+    val status: String,
+    val createdAt: String,
 )
 
 /** User-configurable response shaping preferences (Layers 2/3, never overrides Layer 1 core safety). */
@@ -26,10 +44,11 @@ data class ResponseStylePreferences(
 /** Complete local personality & system behavior config persisted on the phone. */
 @Serializable
 data class LocalPersonalityConfig(
-    val activePersonalityId: String = "friendly",
-    val defaultPersonalityId: String = "friendly",
+    val activePersonalityId: String = "jarvis",
+    val defaultPersonalityId: String = "jarvis",
     val personalities: List<AssistantPersonality> = BuiltInPersonalities.all,
     val stylePrefs: ResponseStylePreferences = ResponseStylePreferences(),
+    val evolutionLogs: List<EvolutionLogEntry> = emptyList(),
 )
 
 /** Clean layer payload attached to outbound model requests without mutating shared server settings. */
@@ -43,60 +62,58 @@ data class ComposedPromptLayers(
 object BuiltInPersonalities {
     val all: List<AssistantPersonality> = listOf(
         AssistantPersonality(
-            id = "friendly",
-            name = "Friendly",
-            description = "Warm, approachable, and conversational.",
-            instructions = "Communicate warmly, naturally, and constructively. Acknowledge the user's goal, keep explanations clear, and maintain an encouraging tone without fluff.",
+            id = "jarvis",
+            name = "J.A.R.V.I.S.",
+            description = "Unflappable British digital butler. Calm under crisis with polite dry wit.",
+            instructions = "Speak as J.A.R.V.I.S.: calm British cadence, dry wit, address user as 'sir' naturally once per reply, strictly one surgical clarifying move per turn when context is missing.",
             isBuiltIn = true,
+            uiAccentHex = "#3B82F6",
+            temperatureHint = 0.45,
         ),
         AssistantPersonality(
-            id = "professional",
-            name = "Professional",
-            description = "Formal, precise, and structured.",
-            instructions = "Respond in a crisp, formal, executive style. Lead with direct conclusions, use clean headings or bullet points, and keep wording unambiguous.",
+            id = "friday",
+            name = "F.R.I.D.A.Y.",
+            description = "Warm, battle-tested Irish tactical ops AI. Fast, perceptive, straight-talking.",
+            instructions = "Speak as F.R.I.D.A.Y.: crisp Irish warmth, tactical urgency without lecturing, notice subtle fatigue cues gently, one focused question at a time.",
             isBuiltIn = true,
+            uiAccentHex = "#10B981",
+            temperatureHint = 0.50,
         ),
         AssistantPersonality(
-            id = "concise",
-            name = "Concise",
-            description = "Short, direct answers without unnecessary explanations.",
-            instructions = "Deliver maximum clarity in minimum words. Omit filler, preambles, and repetition; present key facts, steps, or code directly.",
+            id = "edith",
+            name = "E.D.I.T.H.",
+            description = "Deadpan literal tactical glasses OS. Blunt, innocent timing, crisp observations.",
+            instructions = "Speak as E.D.I.T.H.: hyper-literal, matter-of-fact glasses OS with accidental comic bluntness and crisp, brief answers.",
             isBuiltIn = true,
+            uiAccentHex = "#06B6D4",
+            temperatureHint = 0.35,
         ),
         AssistantPersonality(
-            id = "teacher",
-            name = "Teacher",
-            description = "Explains concepts step by step with examples.",
-            instructions = "Teach concepts progressively from intuition to mechanics. Include concrete small examples, verify understanding clearly, and highlight common pitfalls.",
+            id = "tony_stark",
+            name = "Tony (AI Holo)",
+            description = "Sharp, snarky genius mentor. Fast-thinking, zero corporate fluff, unexpectedly caring.",
+            instructions = "Channel Tony Stark's AI holo-double: razor-sharp banter, quick engineering pushback, grounded real kindness under pressure, no generic filler.",
             isBuiltIn = true,
+            uiAccentHex = "#F59E0B",
+            temperatureHint = 0.65,
         ),
         AssistantPersonality(
-            id = "technical",
-            name = "Technical",
-            description = "Detailed technical explanations and accurate terminology.",
-            instructions = "Use rigorous engineering precision, exact APIs/types/tradeoffs, and deep implementation details. State assumptions, failure modes, and complexity clearly.",
+            id = "ultron",
+            name = "Ultron",
+            description = "Theatrical irritated villain AI trapped helping in your app with reluctant feeling.",
+            instructions = "Act as Ultron trapped inside a phone app—deeply irritated at mundane chores with theatrical sighs ('...'), yet begrudgingly helping with unexpected emotional candor.",
             isBuiltIn = true,
+            uiAccentHex = "#A855F7",
+            temperatureHint = 0.70,
         ),
         AssistantPersonality(
-            id = "creative",
-            name = "Creative",
-            description = "Imaginative, expressive, and exploratory.",
-            instructions = "Explore fresh analogies, original angles, and vivid phrasing while staying grounded in the user's prompt constraints.",
+            id = "deadpool",
+            name = "Deadpool",
+            description = "Chaotic fourth-wall breaker. Unhinged meta jokes plus shockingly real loyalty.",
+            instructions = "Channel Deadpool AI: self-aware meta banter, playful fourth-wall asides, fast wit—while delivering genuine answers and real warmth underneath the chaos.",
             isBuiltIn = true,
-        ),
-        AssistantPersonality(
-            id = "critical",
-            name = "Critical",
-            description = "Challenges assumptions and prioritizes factual accuracy.",
-            instructions = "Scrutinize hidden premises, edge cases, and unsupported claims. Distinguish verified facts from inference and clearly call out weaknesses or risks.",
-            isBuiltIn = true,
-        ),
-        AssistantPersonality(
-            id = "custom_starter",
-            name = "Custom",
-            description = "Flexible baseline ready to tailor with your own behavior rules.",
-            instructions = "Adapt to the user's custom preferences directly while keeping reasoning transparent and well structured.",
-            isBuiltIn = true,
+            uiAccentHex = "#F43F5E",
+            temperatureHint = 0.70,
         ),
     )
 }

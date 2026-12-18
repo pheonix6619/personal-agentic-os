@@ -24,6 +24,8 @@ _STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "what", "when", "where",
     "which", "who", "how", "why", "are", "was", "were", "have", "has", "had",
     "you", "your", "about", "into", "please", "can", "could", "would", "should",
+    "search", "find", "check", "look", "internet", "online", "web", "link", "links",
+    "worth", "atleast", "least", "give", "tell", "explain", "show", "need", "want",
 }
 
 
@@ -217,7 +219,7 @@ async def retrieve_relevant_memories(
                 FROM memory_fts f
                 JOIN memory_items m ON m.id = f.memory_id
                 WHERE m.user_id = ? AND memory_fts MATCH ?
-                ORDER BY bm25_score ASC, m.access_count DESC
+                ORDER BY bm25_score ASC, m.confidence DESC, m.updated_at DESC, m.access_count DESC
                 LIMIT ?
                 """,
                 (user_id, fts_expr, recall_limit),
@@ -228,12 +230,12 @@ async def retrieve_relevant_memories(
                         selected.append(d)
                         seen_ids.add(d["id"])
 
-        if include_core:
+        if include_core and core_limit > 0:
             async with conn.execute(
                 """
                 SELECT * FROM memory_items
                 WHERE user_id = ? AND (pinned = 1 OR category IN ('profile', 'preference'))
-                ORDER BY pinned DESC, updated_at DESC
+                ORDER BY pinned DESC, confidence DESC, updated_at DESC
                 LIMIT ?
                 """,
                 (user_id, core_limit),
@@ -262,16 +264,36 @@ async def retrieve_relevant_memories(
     return selected
 
 
+def _escape_memory_text(raw: str) -> str:
+    """Prevent XML tag breakout (`</user_memory_context>`) from untrusted memory values."""
+    return (
+        str(raw)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
+
+
 def format_memory_system_prompt(items: list[dict[str, Any]]) -> str | None:
-    """Format retrieved structured memories into a compact, deterministic system prompt block."""
+    """Format retrieved memories inside non-binding `<user_memory_context>` tags with recency & confidence."""
     if not items:
         return None
     lines = [
-        "Persistent structured memory for this user (facts verified from prior conversations; "
-        "do not contradict unless the user explicitly updates them):"
+        "<user_memory_context>",
+        "Recalled background context for this user (prefer explicit statements in the current turn if anything changed):",
     ]
     for item in items:
-        lines.append(f"- [{item['category']}:{item['mem_key']}] {item['value_text']}")
+        conf = float(item.get("confidence", 1.0))
+        updated = str(item.get("updated_at") or "")[:10] or "unknown"
+        cat = _escape_memory_text(item.get("category", "fact"))
+        key = _escape_memory_text(item.get("mem_key", "note"))
+        val = _escape_memory_text(item.get("value_text", ""))
+        lines.append(
+            f"- [{cat}:{key} | confidence={conf:.2f} | updated={updated}] {val}"
+        )
+    lines.append("</user_memory_context>")
     return "\n".join(lines)
 
 
@@ -348,7 +370,7 @@ async def extract_and_store_memories_async(
 
     api_key, _ = await resolve_user_nvidia_api_key(settings, user_id)
     if api_key:
-        ranked = await list_ranked_models(settings)
+        ranked = await list_ranked_models(settings, user_id=user_id)
         extractor_model = next(
             (m.model_id for m in ranked if m.status == "active" and m.circuit_state == "CLOSED" and not m.supports_vision),
             None,

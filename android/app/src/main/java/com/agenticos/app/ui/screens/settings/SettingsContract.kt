@@ -86,6 +86,9 @@ sealed interface SettingsUiEvent {
     data class OpenImportExportDialog(val show: Boolean) : SettingsUiEvent
     data class ImportExportDraftChanged(val value: String) : SettingsUiEvent
     data object ImportPersonalityJson : SettingsUiEvent
+    data object SyncPersonas : SettingsUiEvent
+    data class ResolveEvolution(val personaId: String, val logId: String, val approve: Boolean) : SettingsUiEvent
+    data class RollbackEvolution(val personaId: String, val logId: String? = null) : SettingsUiEvent
 
     // Server extensions & confirmations
     data class SystemPromptChanged(val value: String) : SettingsUiEvent

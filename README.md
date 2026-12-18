@@ -1,6 +1,6 @@
 # Buddy (Personal Agentic OS)
 
-- **Current Version:** `v1.4.0` (`versionCode = 10`)
+- **Current Version:** `v1.9.0` (`versionCode = 16`)
 - **Main Author:** Naga Chaithanya kanchanapally (`chaithanyakanchanapally2.0@gmail.com`)
 - **Engineering Partner / Co-Author:** Antigravity (`agy`)
 
@@ -24,9 +24,9 @@
 Android App (Kotlin + Jetpack Compose + Material 3 + Hilt + Room)
    ├── Launch & Resume Auto-OTA Updater (/api/app/latest -> SHA-256 verify -> PackageInstaller)
    ├── Offline-First Auth & Profile (180-day session, Keystore credential save + Autofill, CSRF, hidden recovery toggle)
-   ├── Chat & Agent Workspace (Streaming SSE, Camera/Gallery images + PDF attach, ASD-STE100 prompts)
-   ├── Rich Renderers (Markdown, Tables, KaTeX Math, Animated SVG/HTML Sandbox, Quizzes, Forms, Slides)
-   ├── Local Personality Studio (5-layer prompt composer persisted locally on device)
+   ├── Chat & Agent Workspace (Streaming SSE, Clip sheet for Gallery/Camera/PDF, Think/Tools toggles, inline Edit & Resend)
+   ├── Rich Renderers (Markdown, Tables, KaTeX Math, Animated SVG/HTML Sandbox, Prompt Tree sheet, Compact Sources sheet)
+   ├── Local Personality Studio (5-layer prompt composer & persistent active persona selection)
    └── Model Router (Verified free-tier list, Sweep All, Ping Next, least-ping ranking, strict pinning)
           │
           ▼ HTTP / HTTPS + Cookie Session + CSRF
@@ -100,16 +100,18 @@ Tap the **model pill** in the top center bar to open the **Model Router**:
 - **Sweep All / Ping Next:** Tap **Sweep All** to benchmark working free-tier endpoints and re-rank them **lowest ping first** (`ms`). Tap **Show unverified / offline** at the bottom to inspect degraded or unavailable endpoints.
 - **Capability Gating:** If a selected model does not support **Vision** or **Tools**, Camera/Gallery or Agent mode automatically dims and stays safe in **Chat** mode.
 
-### Step 5: Chat vs. Agent Mode & Camera / Gallery Attachments
-- **Chat (Default):** Direct streaming answers with collapsible `Thought process`, response timer (`<model>  time : <duration>  [Copy]`), markdown tables (with a **Fullscreen** button), LaTeX (`$...$`, `$$...$$`, `\(...\)`, `\[...\]`), interactive SVG/HTML charts, quizzes (`aos-quiz` with unified submission), fill-in-the-blank (`aos-blank`), and forms (`aos-form`).
-- **Agent:** Toggle the composer mode pill to **Agent** for multi-step autonomous execution using workspace tools, Python bubblewrap sandbox, web search/fetch, GitHub inspection, downloadable PDF/XLSX/DOCX reports, and `render_html_visual` HTML/CSS/SVG diagrams. High-risk actions (`run_shell`, `workspace_delete`) pause and ask for single-use confirmation.
-- **Images:** Tap the **Camera** icon to snap a photo or **Gallery** to attach up to 4 images (`<= 165 KB` auto-compressed for NIM vision endpoints).
+### Step 5: Unified Composer (`Think` & `Tools`), Selective Context, Prompt Trees & Visualizations
+- **Think & Tools Toggles:** Directly enable or disable model reasoning (**Think**) and tool execution (**Tools**) from the composer with no separate Chat/Agent toggle; multi-step prompts automatically route to autonomous `/api/tasks/stream` execution when **Tools** is enabled, with Tier-3 HITL approvals for shell or destructive workspace operations.
+- **Compact Sources & Rich Renderers:** Scanned references collapse into a compact `"N sources"` domain chip opening a Sources detail sheet; Markdown tables, KaTeX LaTeX, unified `aos-viz` envelopes (`mermaid`, `svg`, `chart`, `slides`, `html`), and a **Tree** inspector (`PromptTree` branches) render safely.
+- **Scrollable Live Activity Window:** Thinking, Searching, Executing tools, and Processing information stream inside a bounded scrollable window that automatically collapses to a quiet review link once finished.
+- **Copy, Inline Edit & Resend:** User message capsules provide **Edit** (creating a tree branch and preserving siblings via `< 1/N >`) and **Copy**; assistant footers keep **Copy** on the far left and **Resend** (for interrupted/failed turns) on the far right.
+- **Attachment Sheet (`📎`):** Tap the clip button for a unified attachment sheet combining **Photo Gallery** (with recent previews), **Camera**, and **PDF / Doc** uploads (`<= 165 KB` auto-compressed images).
 
 ### Step 6: Personalities, Prompts & Settings Accordions
 Open **Settings** from the bottom of the navigation drawer. Five collapsible accordions keep controls organized:
 1. **NVIDIA NIM API Key:** Save, mask-check, or remove your personal key (`https://build.nvidia.com/explore/discover`).
 2. **Appearance & Motion:** Light/Dark/System theme, accent preset, Material You dynamic color, haptics, reduced motion, and onboarding **Guide**.
-3. **Persona & Style:** Switch built-in presets (*Friendly, Professional, Concise, Teacher, Technical, Creative, Critical, Custom*), create/duplicate/import/export custom personalities, inspect the 5-layer prompt preview, and configure ASD-STE100 + screen-aware style preferences directly on your phone.
+3. **Persona & Style:** Switch built-in personas (*J.A.R.V.I.S., F.R.I.D.A.Y., E.D.I.T.H., Tony Stark, Deadpool, Ultron*), create/duplicate/import/export custom personalities, inspect the 5-layer prompt preview, and persist your active persona across restarts and new chats.
 4. **Agent Tools & Extensions:** Toggle plugins (`web_search`, `python_sandbox`, `workspace_git`, `doc_builders`), attach MCP servers, set default mode/quiz schema. *(Global system prompt edits are audited and restricted strictly to the server `owner` role.)*
 5. **Server, OTA & Diagnostics:** Edit Server URL, test `/health`, check/install OTA updates, or export `AgenticOS_Diagnostics.json` to inspect chats and app configuration.
 
@@ -130,8 +132,12 @@ Open **Settings** from the bottom of the navigation drawer. Five collapsible acc
 
 ## 5. Building & Testing from Source
 
-### Backend Automated Suite (`pytest`)
+### Automated Verification Pipeline & Backend Suite (`pytest`)
 ```bash
+# Stage 0: Secret hygiene + backend pytest + frontend Vitest + bundle check
+bash scripts/verify_local.sh
+
+# Full backend suite individually
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt

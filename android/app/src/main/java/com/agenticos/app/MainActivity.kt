@@ -93,10 +93,15 @@ class MainActivity : ComponentActivity() {
                 if (profileSecurityUseCase.hasSavedSession()) AosRoutes.WORKSPACE else AosRoutes.AUTH
             }
 
+            val activePersonalityHex = personalityConfig.personalities
+                .firstOrNull { it.id == personalityConfig.activePersonalityId }
+                ?.uiAccentHex
+
             AtelierTheme(
                 themeMode = prefs.themeMode,
                 accentPreset = prefs.accentPreset,
                 activePersonalityId = personalityConfig.activePersonalityId,
+                activePersonalityAccentHex = activePersonalityHex,
                 useDynamicColor = prefs.useDynamicColor,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {

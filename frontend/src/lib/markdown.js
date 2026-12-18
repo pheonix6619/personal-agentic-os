@@ -192,18 +192,37 @@ const CALLOUT_LABELS = {
 const renderer = {
   code({ text, lang }) {
     const cleanLang = (lang || '').trim().toLowerCase();
-    const isHtmlViz = cleanLang === 'html' || cleanLang === 'htm' || cleanLang === 'svg';
+    let vizText = text;
+    let vizLang = cleanLang;
+    let vizTitle = '';
+
+    // Support structured aos-viz JSON envelope safely without executing model JS
+    if (cleanLang === 'aos-viz' || cleanLang === 'viz' || cleanLang === 'diagram' || cleanLang === 'json') {
+      try {
+        const parsed = JSON.parse(String(text || '').trim());
+        const fmt = String(parsed?.format || parsed?.type || '').toLowerCase();
+        if (parsed && typeof parsed === 'object' && (fmt === 'html' || fmt === 'svg' || fmt === 'mermaid') && typeof parsed.content === 'string' && parsed.content.trim()) {
+          vizLang = fmt;
+          vizText = parsed.content;
+          vizTitle = String(parsed.title || '').trim();
+        }
+      } catch {
+        // Fallback cleanly to ordinary code card on malformed JSON
+      }
+    }
+
+    const isHtmlViz = vizLang === 'html' || vizLang === 'htm' || vizLang === 'svg';
     let highlighted = '';
     if (lang && hljs.getLanguage(lang)) {
-      highlighted = hljs.highlight(text, { language: lang }).value;
+      highlighted = hljs.highlight(vizText, { language: lang }).value;
     } else if (isHtmlViz && hljs.getLanguage('xml')) {
-      highlighted = hljs.highlight(text, { language: 'xml' }).value;
+      highlighted = hljs.highlight(vizText, { language: 'xml' }).value;
     } else {
-      highlighted = escapeHtml(text);
+      highlighted = escapeHtml(vizText);
     }
-    const labelText = escapeHtml(lang ? lang.trim() : 'code');
+    const labelText = escapeHtml(vizTitle || (lang ? lang.trim() : 'code'));
     if (isHtmlViz) {
-      const b64 = encodeUtf8Base64(text);
+      const b64 = encodeUtf8Base64(vizText);
       return `<div class="aos-code-card aos-viz-card my-2.5 overflow-hidden rounded-xl border border-slate-700/60 bg-[#0d1117]" data-html-b64="${b64}" data-viz-mode="preview"><div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 px-3 py-1.5"><div class="flex items-center gap-2"><span class="text-[11px] font-mono text-slate-300">${labelText}</span><span class="aos-viz-pill">Live Console</span></div><div class="flex flex-wrap items-center gap-1"><button type="button" class="aos-md-copy is-active" data-html-action="preview">Preview</button><button type="button" class="aos-md-copy" data-html-action="code">Code</button><button type="button" class="aos-md-copy" data-html-action="reload">Restart</button><button type="button" class="aos-md-copy" data-html-action="console">Console</button><button type="button" class="aos-md-copy" data-html-action="fullscreen">Fullscreen</button><button type="button" class="aos-md-copy" data-copy-kind="code">Copy</button></div></div><div class="aos-viz-stage" data-viz-stage="1"></div><div class="aos-viz-console hidden" data-viz-console="1"></div><pre class="!m-0 !rounded-none" data-viz-code="1"><code>${highlighted}</code></pre></div>`;
     }
     return `<div class="aos-code-card my-2.5 overflow-hidden rounded-xl border border-slate-700/60 bg-[#0d1117]"><div class="flex items-center justify-between border-b border-slate-800 px-3 py-1.5"><span class="text-[11px] font-mono text-slate-400">${labelText}</span><button type="button" class="aos-md-copy" data-copy-kind="code">Copy</button></div><pre class="!m-0 !rounded-none"><code>${highlighted}</code></pre></div>`;

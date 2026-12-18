@@ -38,7 +38,7 @@
     <string name="auto_fastest">Auto Fastest</string>
     <string name="composer_hint">Ask anything…</string>
     <string name="empty_workspace_title">Hey, I\'m Buddy</string>
-    <string name="empty_workspace_body">Tap Chat for fast answers or Agent for web research, Python, drawsvg visuals, and files.</string>
+    <string name="empty_workspace_body">Ask anything directly, or toggle Think and Tools in the composer as needed.</string>
     <string name="action_dismiss">Dismiss</string>
     <string name="action_resend">Resend</string>
     <string name="action_copy">Copy</string>
@@ -48,9 +48,20 @@
     <string name="action_share">Share</string>
     <string name="action_remove">Remove</string>
     <string name="label_thought_process">Thought process</string>
+    <string name="label_thinking">Thinking</string>
     <string name="label_sources">Sources</string>
     <string name="label_recalled_memory">Recalled memory</string>
     <string name="label_quiz_attached">Quiz answer</string>
+
+    <!-- Persona Sync & Evolution -->
+    <string name="section_persona_evolution">Traits &amp; Self-Evolution</string>
+    <string name="action_sync_personas">Sync</string>
+    <string name="action_approve">Approve</string>
+    <string name="action_reject">Reject</string>
+    <string name="action_undo">Undo</string>
+    <string name="label_pending_approval">Pending approval</string>
+    <string name="label_auto_drifted">Auto-adjusted</string>
+    <string name="label_no_evolutions">No trait adjustments yet. Chat naturally and adaptive shifts will appear here.</string>
 
     <!-- Drawer & Modules -->
     <string name="action_new_chat">New Chat</string>

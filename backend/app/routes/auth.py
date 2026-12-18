@@ -6,6 +6,7 @@ import time
 import uuid
 
 import httpx
+import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
@@ -74,7 +75,7 @@ async def _fetch_user_key_summary(conn, user_id: str, settings: Settings) -> dic
             "key_hash_prefix": (key_row["key_hash"] or "")[:12],
             "api_key_updated_at": key_row["updated_at"],
             "api_key_validated_at": key_row["last_validated_at"],
-            "server_fallback_available": bool(not settings.require_user_api_key and settings.nvidia_api_key),
+            "server_fallback_available": False,
         }
     return {
         "has_api_key": False,
@@ -82,7 +83,7 @@ async def _fetch_user_key_summary(conn, user_id: str, settings: Settings) -> dic
         "key_hash_prefix": None,
         "api_key_updated_at": None,
         "api_key_validated_at": None,
-        "server_fallback_available": bool(not settings.require_user_api_key and settings.nvidia_api_key),
+        "server_fallback_available": False,
     }
 
 
@@ -130,27 +131,35 @@ async def _create_user_account(
     now_iso = utc_now_iso()
 
     async with get_db(settings.db_path) as conn:
+        await conn.execute("BEGIN IMMEDIATE")
         async with conn.execute("SELECT COUNT(*) AS cnt FROM users") as cur:
             row = await cur.fetchone()
         existing_count = int(row["cnt"]) if row else 0
 
         if owner_only and existing_count > 0:
+            await conn.rollback()
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Owner account already exists")
         if existing_count > 0 and not settings.allow_registration:
+            await conn.rollback()
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="New user registration is disabled")
 
         async with conn.execute("SELECT id FROM users WHERE LOWER(username) = LOWER(?)", (payload.username,)) as cur:
             if await cur.fetchone():
+                await conn.rollback()
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username is already taken")
 
         role = "owner" if existing_count == 0 else "member"
-        await conn.execute(
-            """
-            INSERT INTO users (id, username, password_hash, recovery_code_hash, role, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (user_id, payload.username.strip(), pw_hash, rec_hash, role, now_iso),
-        )
+        try:
+            await conn.execute(
+                """
+                INSERT INTO users (id, username, password_hash, recovery_code_hash, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (user_id, payload.username.strip(), pw_hash, rec_hash, role, now_iso),
+            )
+        except sqlite3.IntegrityError as exc:
+            await conn.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account creation conflict") from exc
         csrf = await _issue_session_cookie(conn, response, settings, user_id)
         await conn.commit()
 

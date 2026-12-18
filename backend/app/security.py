@@ -255,8 +255,9 @@ def mask_api_key(api_key: str) -> str:
 
 async def resolve_user_nvidia_api_key(settings: Settings, user_id: str | None) -> tuple[str | None, str]:
     """
-    Resolve effective NVIDIA NIM API key strictly for the calling user.
-    Returns (api_key, source) where source is 'user', 'server', or 'none'.
+    Resolve effective NVIDIA NIM API key strictly from the user's encrypted `user_api_keys` row.
+    Server-level fallback is disabled so every user uses their own API key.
+    Returns (api_key, source) where source is 'user' or 'none'.
     """
     if user_id:
         async with get_db(settings.db_path) as conn:
@@ -272,6 +273,4 @@ async def resolve_user_nvidia_api_key(settings: Settings, user_id: str | None) -
                     return decrypted, "user"
             except Exception:
                 pass
-    if not settings.require_user_api_key and settings.nvidia_api_key:
-        return settings.nvidia_api_key, "server"
     return None, "none"

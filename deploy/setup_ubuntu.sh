@@ -36,13 +36,28 @@ if [ -d "$REPO_DIR/frontend/dist" ]; then
 fi
 
 cp "$REPO_DIR/deploy/agentic-os.service" /etc/systemd/system/agentic-os.service
-cp "$REPO_DIR/deploy/Caddyfile" /etc/caddy/Caddyfile
+cp "$REPO_DIR/deploy/backup_sqlite.sh" "$APP_ROOT/backup_sqlite.sh"
+chmod 0750 "$APP_ROOT/backup_sqlite.sh"
+cp "$REPO_DIR/deploy/agentic-os-backup.service" /etc/systemd/system/agentic-os-backup.service
+cp "$REPO_DIR/deploy/agentic-os-backup.timer" /etc/systemd/system/agentic-os-backup.timer
+
+if [ -n "${AOS_DOMAIN:-}" ]; then
+  sed "s|^:80 {|${AOS_DOMAIN} {|" "$REPO_DIR/deploy/Caddyfile" > /etc/caddy/Caddyfile
+  if grep -q '^COOKIE_SECURE=' "$APP_ROOT/.env"; then
+    sed -i 's|^COOKIE_SECURE=.*|COOKIE_SECURE=true|' "$APP_ROOT/.env"
+  else
+    echo "COOKIE_SECURE=true" >> "$APP_ROOT/.env"
+  fi
+else
+  cp "$REPO_DIR/deploy/Caddyfile" /etc/caddy/Caddyfile
+fi
 
 chown -R agenticos:agenticos "$APP_ROOT"
 chmod -R a+rX "$APP_ROOT/frontend-dist"
 
 systemctl daemon-reload
 systemctl enable --now agentic-os.service
+systemctl enable --now agentic-os-backup.timer
 systemctl restart caddy
 
 echo "Done! Check health at: curl -s http://127.0.0.1/health"

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -76,7 +77,9 @@ fun AosRichMessageBody(
     onOpenFullscreenTable: (headers: List<String>, rows: List<List<String>>) -> Unit = { _, _ -> },
     onOpenFullscreenSlides: (SlidesVisualizerBlock) -> Unit = {},
 ) {
-    val blocks = remember(contentText) { MarkdownBlockParser.parse(contentText) }
+    val blocks = remember(contentText, isBusyStreaming) {
+        MarkdownBlockParser.parse(contentText, isStreaming = isBusyStreaming)
+    }
     val clipboard = LocalClipboard.current
     val view = LocalView.current
 
@@ -92,7 +95,7 @@ fun AosRichMessageBody(
                         }
                         Text(
                             text = formatInlineText(block.text),
-                            style = style,
+                            style = style.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                     }
@@ -251,6 +254,25 @@ fun AosRichMessageBody(
                         )
                     }
 
+                    is MarkdownBlock.Chart -> {
+                        AosCanvasChartCard(
+                            chart = block.block,
+                            rawSource = block.rawSource,
+                        )
+                    }
+
+                    is MarkdownBlock.Mermaid -> {
+                        if (block.closed) {
+                            AosMermaidDiagramCard(
+                                diagram = block.diagram,
+                                hapticsEnabled = hapticsEnabled,
+                                title = block.title,
+                            )
+                        } else {
+                            PendingArtifactPlaceholder("Rendering Mermaid diagram…")
+                        }
+                    }
+
                     is MarkdownBlock.PendingStructuredArtifact -> {
                         PendingArtifactPlaceholder(block.kindLabel)
                     }
@@ -347,29 +369,57 @@ private fun MarkdownTableBlock(
                 }
             }
         }
+        val colWidths = remember(headers, rows) {
+            headers.indices.map { colIdx ->
+                val headerLen = headers[colIdx].length
+                val maxCellLen = rows.maxOfOrNull { r -> r.getOrElse(colIdx) { "" }.length } ?: 0
+                (maxOf(headerLen, maxCellLen) * 8 + 28).coerceIn(68, 224).dp
+            }
+        }
+        val numericCols = remember(headers, rows) {
+            val numRegex = Regex("^[+-]?[$₹€£]?\\s*\\d[\\d,.\\s]*(?:[%xX]|ms|s|MB|GB|KB|B)?$")
+            headers.indices.map { colIdx ->
+                val vals = rows.mapNotNull { r -> r.getOrNull(colIdx)?.trim()?.takeIf { it.isNotEmpty() } }
+                vals.isNotEmpty() && vals.all { numRegex.matches(it) }
+            }
+        }
         Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
             Row(modifier = Modifier.padding(vertical = 6.dp)) {
-                headers.forEach { header ->
+                headers.forEachIndexed { colIdx, header ->
                     Text(
                         text = formatInlineText(header),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = if (numericCols.getOrElse(colIdx) { false }) TextAlign.End else TextAlign.Start,
                         modifier = Modifier
-                            .width(142.dp)
+                            .width(colWidths.getOrElse(colIdx) { 120.dp })
                             .padding(horizontal = 8.dp),
                     )
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            rows.forEach { row ->
-                Row(modifier = Modifier.padding(vertical = 6.dp)) {
+            rows.forEachIndexed { rIdx, row ->
+                Row(
+                    modifier = Modifier
+                        .background(
+                            if (rIdx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                            else androidx.compose.ui.graphics.Color.Transparent
+                        )
+                        .padding(vertical = 6.dp),
+                ) {
                     headers.indices.forEach { idx ->
+                        val isNum = numericCols.getOrElse(idx) { false }
                         Text(
                             text = formatInlineText(row.getOrElse(idx) { "" }),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = if (isNum) {
+                                MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+                            } else {
+                                MaterialTheme.typography.bodySmall
+                            },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = if (isNum) TextAlign.End else TextAlign.Start,
                             modifier = Modifier
-                                .width(142.dp)
+                                .width(colWidths.getOrElse(idx) { 120.dp })
                                 .padding(horizontal = 8.dp),
                         )
                     }
@@ -593,6 +643,19 @@ private fun formatInlineText(rawText: String): AnnotatedString {
                     }
                     idx = end + 2
                     continue
+                }
+            }
+            if (text[idx] == '*' && (idx == 0 || text[idx - 1] != '\\')) {
+                val nextIdx = idx + 1
+                if (nextIdx < text.length && !text[nextIdx].isWhitespace() && text[nextIdx] != '*') {
+                    val end = text.indexOf('*', nextIdx)
+                    if (end > nextIdx && !text[end - 1].isWhitespace() && '\n' !in text.substring(nextIdx, end)) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                            append(text.substring(nextIdx, end))
+                        }
+                        idx = end + 1
+                        continue
+                    }
                 }
             }
             append(text[idx])

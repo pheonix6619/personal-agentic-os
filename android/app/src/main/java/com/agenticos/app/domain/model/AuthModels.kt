@@ -57,6 +57,8 @@ data class AppPreferences(
     val reducedMotionOverride: Boolean,
     val selectedModelId: String = "auto",
     val agentModeEnabled: Boolean = false,
+    val thinkingEnabled: Boolean = true,
+    val toolsEnabled: Boolean = true,
     val tutorialCompleted: Boolean = false,
 )
 

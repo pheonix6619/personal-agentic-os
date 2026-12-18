@@ -12,6 +12,8 @@ import com.agenticos.app.data.remote.ConversationDetailDto
 import com.agenticos.app.data.remote.ConversationDto
 import com.agenticos.app.data.remote.ConversationListDto
 import com.agenticos.app.data.remote.ConversationSingleDto
+import com.agenticos.app.data.remote.PromptBranchSiblingDto
+import com.agenticos.app.data.remote.PromptTreeDto
 import com.agenticos.app.data.remote.ReferenceDto
 import com.agenticos.app.data.remote.SseStreamClient
 import com.agenticos.app.data.remote.ToolRunDto
@@ -19,6 +21,9 @@ import com.agenticos.app.domain.model.AttachmentItem
 import com.agenticos.app.domain.model.ChatMessage
 import com.agenticos.app.domain.model.ComposedPromptLayers
 import com.agenticos.app.domain.model.Conversation
+import com.agenticos.app.domain.model.PromptBranchSibling
+import com.agenticos.app.domain.model.PromptTree
+import com.agenticos.app.domain.model.PromptTreeBranch
 import com.agenticos.app.domain.model.SourceReference
 import com.agenticos.app.domain.model.SseStreamEvent
 import com.agenticos.app.domain.model.ToolRun
@@ -65,6 +70,12 @@ class ChatRepositoryImpl @Inject constructor(
                 val runs = runCatching {
                     json.decodeFromString(ListSerializer(ToolRunDto.serializer()), entity.toolRunsJson)
                 }.getOrDefault(emptyList()).map { ToolRun(it.stepNo, it.toolName, it.status, it.durationMs, it.outputPreview) }
+                val sibs = runCatching {
+                    json.decodeFromString(ListSerializer(PromptBranchSiblingDto.serializer()), entity.siblingsJson)
+                }.getOrDefault(emptyList()).map { PromptBranchSibling(it.id, it.branchIndex, it.contentText, it.createdAt) }
+                val tree = entity.promptTreeJson.takeIf { it.isNotBlank() }?.let { raw ->
+                    runCatching { json.decodeFromString(PromptTreeDto.serializer(), raw) }.getOrNull()?.toDomain()
+                }
 
                 ChatMessage(
                     id = entity.id,
@@ -77,6 +88,10 @@ class ChatRepositoryImpl @Inject constructor(
                     attachments = atts,
                     references = refs,
                     toolRuns = runs,
+                    branchIndex = entity.branchIndex,
+                    siblingCount = entity.siblingCount,
+                    siblings = sibs,
+                    promptTree = tree,
                     createdAt = entity.createdAt,
                 )
             }
@@ -114,6 +129,23 @@ class ChatRepositoryImpl @Inject constructor(
 
     override suspend fun loadConversationMessages(conversationId: String): Pair<Conversation, List<ChatMessage>> {
         val detail = api.get("/api/conversations/$conversationId", ConversationDetailDto.serializer())
+        return mapAndCacheDetail(conversationId, detail)
+    }
+
+    override suspend fun selectBranch(conversationId: String, messageId: String): Pair<Conversation, List<ChatMessage>> {
+        val payload = buildJsonObject { put("message_id", messageId) }
+        val detail = api.postJson(
+            "/api/conversations/$conversationId/branches/select",
+            json.encodeToString(payload),
+            ConversationDetailDto.serializer(),
+        )
+        return mapAndCacheDetail(conversationId, detail)
+    }
+
+    private suspend fun mapAndCacheDetail(
+        conversationId: String,
+        detail: ConversationDetailDto,
+    ): Pair<Conversation, List<ChatMessage>> {
         val conv = detail.conversation.toDomain()
         val baseUrl = preferencesStore.currentServerUrl()
         val messages = detail.messages.map { m ->
@@ -131,6 +163,10 @@ class ChatRepositoryImpl @Inject constructor(
                 },
                 references = m.references.map { SourceReference(it.type, it.title, it.url, it.detail) },
                 toolRuns = m.toolRuns.map { ToolRun(it.stepNo, it.toolName, it.status, it.durationMs, it.outputPreview) },
+                branchIndex = m.branchIndex,
+                siblingCount = m.siblingCount,
+                siblings = m.siblings.map { PromptBranchSibling(it.id, it.branchIndex, it.contentText, it.createdAt) },
+                promptTree = m.promptTree?.toDomain(),
                 createdAt = m.createdAt,
             )
         }
@@ -150,6 +186,10 @@ class ChatRepositoryImpl @Inject constructor(
                     attachmentsJson = json.encodeToString(ListSerializer(AttachmentDto.serializer()), m.attachments),
                     referencesJson = json.encodeToString(ListSerializer(ReferenceDto.serializer()), m.references),
                     toolRunsJson = json.encodeToString(ListSerializer(ToolRunDto.serializer()), m.toolRuns),
+                    branchIndex = m.branchIndex,
+                    siblingCount = m.siblingCount,
+                    siblingsJson = json.encodeToString(ListSerializer(PromptBranchSiblingDto.serializer()), m.siblings),
+                    promptTreeJson = m.promptTree?.let { json.encodeToString(PromptTreeDto.serializer(), it) } ?: "",
                     createdAt = m.createdAt,
                     sortOrder = idx,
                 )
@@ -205,6 +245,9 @@ class ChatRepositoryImpl @Inject constructor(
         selectedModel: String?,
         replaceAssistantId: String?,
         promptLayers: ComposedPromptLayers?,
+        editMessageId: String?,
+        enableTools: Boolean,
+        enableThinking: Boolean,
     ): Flow<SseStreamEvent> = flow {
         val url = "${preferencesStore.currentServerUrl()}/api/conversations/$conversationId/messages/stream"
         val payload = buildJsonObject {
@@ -212,7 +255,11 @@ class ChatRepositoryImpl @Inject constructor(
             putJsonArray("attachment_ids") { attachmentIds.forEach { add(it) } }
             if (!selectedModel.isNullOrBlank()) put("selected_model", selectedModel)
             if (!replaceAssistantId.isNullOrBlank()) put("replace_assistant_id", replaceAssistantId)
+            if (!editMessageId.isNullOrBlank()) put("edit_message_id", editMessageId)
+            put("enable_tools", enableTools)
+            put("enable_thinking", enableThinking)
             promptLayers?.let {
+                if (it.personalityId.isNotBlank()) put("persona_id", it.personalityId)
                 if (it.personalityName.isNotBlank()) put("personality_name", it.personalityName)
                 if (it.personalityInstructions.isNotBlank()) put("personality_instructions", it.personalityInstructions)
                 if (it.customInstructions.isNotBlank()) put("custom_instructions", it.customInstructions)
@@ -227,6 +274,8 @@ class ChatRepositoryImpl @Inject constructor(
         selectedModel: String?,
         maxSteps: Int,
         promptLayers: ComposedPromptLayers?,
+        enableTools: Boolean,
+        enableThinking: Boolean,
     ): Flow<SseStreamEvent> = flow {
         val url = "${preferencesStore.currentServerUrl()}/api/tasks/stream"
         val payload = buildJsonObject {
@@ -234,7 +283,10 @@ class ChatRepositoryImpl @Inject constructor(
             put("goal", goal)
             put("max_steps", maxSteps)
             if (!selectedModel.isNullOrBlank()) put("selected_model", selectedModel)
+            put("enable_tools", enableTools)
+            put("enable_thinking", enableThinking)
             promptLayers?.let {
+                if (it.personalityId.isNotBlank()) put("persona_id", it.personalityId)
                 if (it.personalityName.isNotBlank()) put("personality_name", it.personalityName)
                 if (it.personalityInstructions.isNotBlank()) put("personality_instructions", it.personalityInstructions)
                 if (it.customInstructions.isNotBlank()) put("custom_instructions", it.customInstructions)
@@ -264,5 +316,12 @@ class ChatRepositoryImpl @Inject constructor(
         selectedModel = selectedModel,
         pinnedModelId = pinnedModelId,
         updatedAt = updatedAt,
+    )
+
+    private fun PromptTreeDto.toDomain() = PromptTree(
+        root = root,
+        intent = intent,
+        executionMode = executionMode,
+        branches = branches.map { PromptTreeBranch(it.id, it.label, it.intent, it.kind, it.status) },
     )
 }

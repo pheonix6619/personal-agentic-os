@@ -1,0 +1,11 @@
+[Unit]
+Description=Personal Agentic OS SQLite Online Backup
+After=agentic-os.service
+
+[Service]
+Type=oneshot
+User=agenticos
+Group=agenticos
+ExecStart=/opt/agentic-os/backup_sqlite.sh
+NoNewPrivileges=true
+PrivateTmp=true

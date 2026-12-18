@@ -10,6 +10,7 @@ import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Fullscreen
@@ -40,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +66,7 @@ import com.agenticos.app.R
 import com.agenticos.app.ui.theme.LocalAtelierColors
 import com.agenticos.app.ui.theme.MonoTelemetryStyle
 import java.io.ByteArrayInputStream
+import java.util.UUID
 
 data class ConsoleLogLine(
     val level: String,
@@ -422,6 +426,214 @@ private fun SandboxedHtmlWebView(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         onConsole(ConsoleLogLine("log", "Rendered in script-free HTML/CSS/SVG sandbox."))
+                        onReady()
+                    }
+                }
+            }
+        },
+        update = { webView ->
+            val currentTag = webView.tag as? Pair<*, *>
+            val targetTag = wrappedHtml.hashCode() to reloadNonce
+            if (currentTag != targetTag) {
+                webView.tag = targetTag
+                webView.loadDataWithBaseURL("https://sandbox.local/", wrappedHtml, "text/html", "UTF-8", null)
+            }
+        },
+    )
+}
+
+@Composable
+fun AosMermaidDiagramCard(
+    diagram: String,
+    hapticsEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    title: String = "Mermaid Diagram",
+) {
+    val semantic = LocalAtelierColors.current
+    val clipboard = LocalClipboard.current
+    val view = LocalView.current
+    var showCode by remember { mutableStateOf(false) }
+    var copiedSource by remember { mutableStateOf(false) }
+    LaunchedEffect(copiedSource) {
+        if (copiedSource) {
+            kotlinx.coroutines.delay(1800L)
+            copiedSource = false
+        }
+    }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var isReady by remember { mutableStateOf(false) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(semantic.codeWell),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = {
+                        view.triggerAosHaptic(hapticsEnabled)
+                        runCatching {
+                            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("mermaid", diagram))
+                        }.onSuccess { copiedSource = true }
+                    },
+                ) {
+                    Icon(
+                        imageVector = if (copiedSource) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = "Copy diagram source",
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (copiedSource) " Copied" else " Copy",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        view.triggerAosHaptic(hapticsEnabled)
+                        showCode = !showCode
+                    },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = if (showCode) Icons.Outlined.Visibility else Icons.Outlined.Code,
+                        contentDescription = stringResource(if (showCode) R.string.tab_preview else R.string.tab_code),
+                        tint = if (showCode) semantic.signal else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        view.triggerAosHaptic(hapticsEnabled)
+                        isReady = false
+                        reloadNonce++
+                    },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = stringResource(R.string.action_restart),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        if (showCode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .horizontalScroll(rememberScrollState())
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+            ) {
+                Text(diagram, style = MonoTelemetryStyle, color = semantic.codeText)
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+            ) {
+                SandboxedMermaidWebView(
+                    diagramSource = diagram,
+                    darkSurface = isDark,
+                    reloadNonce = reloadNonce,
+                    onReady = { isReady = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (!isReady) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = semantic.signal)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SandboxedMermaidWebView(
+    diagramSource: String,
+    darkSurface: Boolean,
+    reloadNonce: Int,
+    onReady: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val nonce = remember(diagramSource, reloadNonce) { UUID.randomUUID().toString().replace("-", "") }
+    val wrappedHtml = remember(diagramSource, darkSurface, nonce) {
+        HtmlSvgSanitizer.wrapMermaidDocument(diagramSource, darkSurface = darkSurface, nonce = nonce)
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            val appCtx = context.applicationContext
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                setBackgroundColor(android.graphics.Color.parseColor(if (darkSurface) "#080807" else "#F7F5F0"))
+                settings.apply {
+                    javaScriptEnabled = true // Strictly gated by random nonce + local vendor/mermaid.min.js asset only
+                    domStorageEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    setSupportZoom(false)
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val reqUrl = request?.url?.toString()
+                        if (reqUrl == "https://sandbox.local/vendor/mermaid.min.js") {
+                            return runCatching {
+                                WebResourceResponse(
+                                    "application/javascript",
+                                    "UTF-8",
+                                    appCtx.assets.open("vendor/mermaid.min.js"),
+                                )
+                            }.getOrElse {
+                                WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                            }
+                        }
+                        return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
                         onReady()
                     }
                 }

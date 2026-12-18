@@ -21,9 +21,9 @@ async def get_models_health(
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Return models ordered fastest / lowest-latency healthy first."""
-    models = await list_ranked_models(settings)
-    rpm = await recent_rpm_count(settings)
+    """Return models ordered fastest / lowest-latency healthy first, scoped to the calling user."""
+    models = await list_ranked_models(settings, user_id=user.user_id)
+    rpm = await recent_rpm_count(settings, user_id=user.user_id)
     return {
         "routing_mode": "auto_fastest_pinned",
         "rpm_last_60s": rpm,
@@ -58,10 +58,10 @@ async def trigger_single_probe(
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Run a single RPM-safe 1-token latency probe on the stalest model using user's or server's API key."""
+    """Run a single RPM-safe 1-token latency probe on the stalest model using the caller's own API key."""
     client = request.app.state.http_client
     api_key, _ = await resolve_user_nvidia_api_key(settings, user.user_id)
-    result = await probe_next_stale_model(settings, client, api_key=api_key)
+    result = await probe_next_stale_model(settings, client, api_key=api_key, user_id=user.user_id)
     if not result:
         return {
             "model_id": "",
@@ -88,11 +88,11 @@ async def trigger_full_probe_sweep(
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Ping all verified free-tier candidate models, update least-ping ranking, and save JSON report."""
+    """Ping all verified free-tier candidate models strictly using the caller's API key."""
     client = request.app.state.http_client
     api_key, _ = await resolve_user_nvidia_api_key(settings, user.user_id)
-    report = await probe_all_working_models(settings, client, api_key=api_key)
-    ranked = await list_ranked_models(settings)
+    report = await probe_all_working_models(settings, client, api_key=api_key, user_id=user.user_id)
+    ranked = await list_ranked_models(settings, user_id=user.user_id)
     return {
         "report": report,
         "models_count": len(ranked),
@@ -104,5 +104,5 @@ async def get_catalog_report(
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    """Return persisted verified free-tier vs excluded/non-free NIM catalog classification."""
-    return load_verified_catalog_report(settings)
+    """Return persisted verified free-tier vs excluded/non-free NIM catalog classification for caller."""
+    return load_verified_catalog_report(settings, user_id=user.user_id)

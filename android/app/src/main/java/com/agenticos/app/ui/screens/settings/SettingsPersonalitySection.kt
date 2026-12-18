@@ -42,7 +42,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.agenticos.app.R
+import com.agenticos.app.domain.model.AssistantPersonality
+import com.agenticos.app.domain.model.EvolutionLogEntry
 import com.agenticos.app.domain.model.LocalPersonalityConfig
 import com.agenticos.app.domain.model.PromptComposer
 import com.agenticos.app.ui.theme.LocalAtelierColors
@@ -80,6 +84,9 @@ fun SettingsPersonalitySection(
                     )
                 }
                 Row {
+                    TextButton(onClick = { onEvent(SettingsUiEvent.SyncPersonas) }) {
+                        Text(stringResource(R.string.action_sync_personas))
+                    }
                     IconButton(onClick = { onEvent(SettingsUiEvent.OpenImportExportDialog(true)) }) {
                         Icon(Icons.Outlined.ImportExport, contentDescription = "Import or export personalities")
                     }
@@ -149,6 +156,14 @@ fun SettingsPersonalitySection(
                         }
                     }
                 }
+            }
+
+            if (activePersona != null) {
+                PersonaSlidersAndEvolutionCard(
+                    persona = activePersona,
+                    logs = config.evolutionLogs.filter { it.personaId == activePersona.id },
+                    onEvent = onEvent,
+                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -250,6 +265,99 @@ private fun StyleChipGroup(
                     onClick = { onSelect(opt) },
                     label = { Text(opt) },
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonaSlidersAndEvolutionCard(
+    persona: AssistantPersonality,
+    logs: List<EvolutionLogEntry>,
+    onEvent: (SettingsUiEvent) -> Unit,
+) {
+    val semantic = LocalAtelierColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(stringResource(R.string.section_persona_evolution), style = MaterialTheme.typography.titleSmall)
+        if (persona.sliders.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                persona.sliders.entries.take(8).forEach { (key, value) ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(
+                            text = "$key: ${"%.2f".format(value)}",
+                            style = MonoTelemetryStyle,
+                            color = semantic.signal,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+        val activeLogs = logs.filter { it.status == "pending" || it.status == "applied" }.take(5)
+        if (activeLogs.isEmpty()) {
+            Text(
+                text = stringResource(R.string.label_no_evolutions),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            activeLogs.forEach { entry ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${entry.sliderKey}: ${"%.2f".format(entry.oldVal)} -> ${"%.2f".format(entry.newVal)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (entry.status == "pending") semantic.telemetrySky else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (entry.status == "pending") {
+                                    "${stringResource(R.string.label_pending_approval)} · ${entry.reason}"
+                                } else {
+                                    "${stringResource(R.string.label_auto_drifted)} · ${entry.reason}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (entry.status == "pending") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { onEvent(SettingsUiEvent.ResolveEvolution(persona.id, entry.id, true)) }) {
+                                    Text(stringResource(R.string.action_approve))
+                                }
+                                TextButton(onClick = { onEvent(SettingsUiEvent.ResolveEvolution(persona.id, entry.id, false)) }) {
+                                    Text(stringResource(R.string.action_reject))
+                                }
+                            }
+                        } else if (entry.status == "applied") {
+                            TextButton(onClick = { onEvent(SettingsUiEvent.RollbackEvolution(persona.id, entry.id)) }) {
+                                Text(stringResource(R.string.action_undo))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -18,78 +18,77 @@ data class PersonalityHarmonicPalette(
     val agentBorder: Color,
 )
 
-fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): PersonalityHarmonicPalette {
+fun personalityHarmonicPalette(
+    personalityId: String,
+    isDark: Boolean,
+    customAccentHex: String? = null,
+): PersonalityHarmonicPalette {
     val norm = personalityId.trim().lowercase()
     return if (isDark) {
         when (norm) {
-            "friendly" -> PersonalityHarmonicPalette(
-                signal = Color(0xFF34D399),
+            "friday" -> PersonalityHarmonicPalette(
+                signal = Color(0xFF10B981),
                 thinkingTone = Color(0xFF38BDF8),
-                uiHeading = Color(0xFFA7F3D0),
-                surfaceTint = Color(0xFF132820),
+                uiHeading = Color(0xFF6EE7B7),
+                surfaceTint = Color(0xFF0E2920),
                 agentContainer = Color(0xFFB91C1C),
                 agentBorder = Color(0xFFF87171),
             )
-            "professional" -> PersonalityHarmonicPalette(
-                signal = Color(0xFF3B82F6),
-                thinkingTone = Color(0xFF22D3EE),
-                uiHeading = Color(0xFFBFDBFE),
-                surfaceTint = Color(0xFF132033),
+            "jarvis" -> PersonalityHarmonicPalette(
+                signal = Color(0xFF60A5FA),
+                thinkingTone = Color(0xFFFBBF24),
+                uiHeading = Color(0xFFDBEAFE),
+                surfaceTint = Color(0xFF12233B),
                 agentContainer = Color(0xFF9F1239),
                 agentBorder = Color(0xFFFB7185),
             )
-            "concise" -> PersonalityHarmonicPalette(
-                signal = Color(0xFF06B6D4),
-                thinkingTone = Color(0xFF818CF8),
-                uiHeading = Color(0xFFA5F3FC),
-                surfaceTint = Color(0xFF10242B),
+            "edith" -> PersonalityHarmonicPalette(
+                signal = Color(0xFF22D3EE),
+                thinkingTone = Color(0xFF34D399),
+                uiHeading = Color(0xFFCFFAFE),
+                surfaceTint = Color(0xFF0D2830),
                 agentContainer = Color(0xFFBE123C),
                 agentBorder = Color(0xFFFDA4AF),
             )
-            "teacher" -> PersonalityHarmonicPalette(
-                signal = Color(0xFFF59E0B),
-                thinkingTone = Color(0xFFFB7185),
-                uiHeading = Color(0xFFFDE68A),
-                surfaceTint = Color(0xFF2B1F10),
-                agentContainer = Color(0xFFC2410C),
-                agentBorder = Color(0xFFFB923C),
-            )
-            "technical" -> PersonalityHarmonicPalette(
-                signal = Color(0xFF818CF8),
-                thinkingTone = Color(0xFF34D399),
-                uiHeading = Color(0xFFC7D2FE),
-                surfaceTint = Color(0xFF1A1B33),
+            "tony_stark" -> PersonalityHarmonicPalette(
+                signal = Color(0xFFFBBF24),
+                thinkingTone = Color(0xFFF87171),
+                uiHeading = Color(0xFFFEF3C7),
+                surfaceTint = Color(0xFF2F200E),
                 agentContainer = Color(0xFFB91C1C),
-                agentBorder = Color(0xFFFCA5A5),
+                agentBorder = Color(0xFFF87171),
             )
-            "creative" -> PersonalityHarmonicPalette(
-                signal = Color(0xFFF43F5E),
-                thinkingTone = Color(0xFFFBBF24),
-                uiHeading = Color(0xFFFECDD3),
-                surfaceTint = Color(0xFF2B131A),
-                agentContainer = Color(0xFFBE185D),
-                agentBorder = Color(0xFFF472B6),
+            "deadpool" -> PersonalityHarmonicPalette(
+                signal = Color(0xFFFB7185),
+                thinkingTone = Color(0xFF38BDF8),
+                uiHeading = Color(0xFFFFE4E6),
+                surfaceTint = Color(0xFF311118),
+                agentContainer = Color(0xFF9F1239),
+                agentBorder = Color(0xFFFDA4AF),
             )
-            "critical" -> PersonalityHarmonicPalette(
-                signal = Color(0xFFA855F7),
-                thinkingTone = Color(0xFF22D3EE),
-                uiHeading = Color(0xFFE9D5FF),
-                surfaceTint = Color(0xFF221433),
-                agentContainer = Color(0xFFA21CAF),
-                agentBorder = Color(0xFFE879F9),
+            "ultron" -> PersonalityHarmonicPalette(
+                signal = Color(0xFFC084FC),
+                thinkingTone = Color(0xFFF43F5E),
+                uiHeading = Color(0xFFF3E8FF),
+                surfaceTint = Color(0xFF251238),
+                agentContainer = Color(0xFF881337),
+                agentBorder = Color(0xFFFB7185),
             )
-            else -> PersonalityHarmonicPalette(
-                signal = Color(0xFF14B8A6),
-                thinkingTone = Color(0xFF60A5FA),
-                uiHeading = Color(0xFF99F6E4),
-                surfaceTint = Color(0xFF112624),
-                agentContainer = Color(0xFFC62828),
-                agentBorder = Color(0xFFFF6961),
-            )
+            else -> {
+                val parsedHex = parseHexColorOrNull(customAccentHex)
+                PersonalityHarmonicPalette(
+                    signal = parsedHex ?: Color(0xFF14B8A6),
+                    thinkingTone = Color(0xFF60A5FA),
+                    uiHeading = Color(0xFF99F6E4),
+                    surfaceTint = Color(0xFF112624),
+                    agentContainer = Color(0xFFC62828),
+                    agentBorder = Color(0xFFFF6961),
+                )
+            }
         }
     } else {
         when (norm) {
-            "friendly" -> PersonalityHarmonicPalette(
+            "friday" -> PersonalityHarmonicPalette(
                 signal = Color(0xFF0D9468),
                 thinkingTone = Color(0xFF0284C7),
                 uiHeading = Color(0xFF065F46),
@@ -97,7 +96,7 @@ fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): Personal
                 agentContainer = Color(0xFFB91C1C),
                 agentBorder = Color(0xFFF87171),
             )
-            "professional" -> PersonalityHarmonicPalette(
+            "jarvis" -> PersonalityHarmonicPalette(
                 signal = Color(0xFF2563EB),
                 thinkingTone = Color(0xFF0891B2),
                 uiHeading = Color(0xFF1E40AF),
@@ -105,7 +104,7 @@ fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): Personal
                 agentContainer = Color(0xFF9F1239),
                 agentBorder = Color(0xFFFB7185),
             )
-            "concise" -> PersonalityHarmonicPalette(
+            "edith" -> PersonalityHarmonicPalette(
                 signal = Color(0xFF0891B2),
                 thinkingTone = Color(0xFF4F46E5),
                 uiHeading = Color(0xFF155E75),
@@ -113,7 +112,7 @@ fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): Personal
                 agentContainer = Color(0xFFBE123C),
                 agentBorder = Color(0xFFFB7185),
             )
-            "teacher" -> PersonalityHarmonicPalette(
+            "tony_stark" -> PersonalityHarmonicPalette(
                 signal = Color(0xFFD97706),
                 thinkingTone = Color(0xFFE11D48),
                 uiHeading = Color(0xFF92400E),
@@ -121,15 +120,7 @@ fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): Personal
                 agentContainer = Color(0xFFC2410C),
                 agentBorder = Color(0xFFFB923C),
             )
-            "technical" -> PersonalityHarmonicPalette(
-                signal = Color(0xFF4F46E5),
-                thinkingTone = Color(0xFF0D9468),
-                uiHeading = Color(0xFF3730A3),
-                surfaceTint = Color(0xFFE0E7FF),
-                agentContainer = Color(0xFFB91C1C),
-                agentBorder = Color(0xFFF87171),
-            )
-            "creative" -> PersonalityHarmonicPalette(
+            "deadpool" -> PersonalityHarmonicPalette(
                 signal = Color(0xFFE11D48),
                 thinkingTone = Color(0xFFD97706),
                 uiHeading = Color(0xFF9F1239),
@@ -137,7 +128,7 @@ fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): Personal
                 agentContainer = Color(0xFFBE185D),
                 agentBorder = Color(0xFFF472B6),
             )
-            "critical" -> PersonalityHarmonicPalette(
+            "ultron" -> PersonalityHarmonicPalette(
                 signal = Color(0xFF9333EA),
                 thinkingTone = Color(0xFF0891B2),
                 uiHeading = Color(0xFF6B21A8),
@@ -146,7 +137,7 @@ fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): Personal
                 agentBorder = Color(0xFFE879F9),
             )
             else -> PersonalityHarmonicPalette(
-                signal = Color(0xFF0F766E),
+                signal = parseHexColorOrNull(customAccentHex) ?: Color(0xFF0F766E),
                 thinkingTone = Color(0xFF2563EB),
                 uiHeading = Color(0xFF115E59),
                 surfaceTint = Color(0xFFCCFBF1),
@@ -155,6 +146,12 @@ fun personalityHarmonicPalette(personalityId: String, isDark: Boolean): Personal
             )
         }
     }
+}
+
+private fun parseHexColorOrNull(hex: String?): Color? {
+    val clean = hex?.trim()?.removePrefix("#").orEmpty()
+    if (clean.length != 6) return null
+    return clean.toLongOrNull(16)?.let { Color(0xFF000000L or it) }
 }
 
 /** Apple OLED Dark + personality-aligned color scheme keeping reading canvas neutral white. */

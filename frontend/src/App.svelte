@@ -3,6 +3,12 @@
   import { apiFetch, setCsrfToken, streamConversationMessage, streamSsePost } from './lib/api.js';
   import { compressImageForUpload } from './lib/imagePrep.js';
   import { buildSandboxedSrcdoc, decodeUtf8Base64, renderSafeMarkdown } from './lib/markdown.js';
+  import { buildActivityItems, extractDomain, isAutonomousTaskPrompt } from './lib/promptTree.js';
+  import ActivityWindow from './lib/components/ActivityWindow.svelte';
+  import ComposerDock from './lib/components/ComposerDock.svelte';
+  import PersonasModal from './lib/components/PersonasModal.svelte';
+  import PromptTreeModal from './lib/components/PromptTreeModal.svelte';
+  import SourcesModal from './lib/components/SourcesModal.svelte';
 
   // Theme state (Adaptive Dark/Light Slate default)
   let darkMode = $state(true);
@@ -52,8 +58,19 @@
   let newMemValue = $state('');
   let newMemPinned = $state(true);
 
-  // Agent execution mode, tool steps, HITL approvals & downloadable artifacts
-  let agentMode = $state(false);
+  // Agent controls, personas, activity & branch/modal states (v1.9.0 modular parity)
+  let thinkingEnabled = $state(true);
+  let toolsEnabled = $state(true);
+  let attachMenuOpen = $state(false);
+  let sourcesModalItems = $state(null);
+  let promptTreeModal = $state(null);
+  let personasModalOpen = $state(false);
+  let personas = $state([]);
+  let evolutionLog = $state([]);
+  let activePersonaId = $state('jarvis');
+  let personasBusy = $state(false);
+  let editingMessageId = $state('');
+  let editingDraftText = $state('');
   let pendingApproval = $state(null);
   let artifacts = $state([]);
   let artifactsModalOpen = $state(false);
@@ -62,6 +79,22 @@
   let expandedRefGroups = $state({});
   let copiedMessageId = $state('');
   let selectionDraft = $state({ msgId: '', text: '' });
+
+  function toggleThinking() {
+    thinkingEnabled = !thinkingEnabled;
+    localStorage.setItem('aos_thinking_enabled', String(thinkingEnabled));
+  }
+
+  function toggleTools() {
+    toolsEnabled = !toolsEnabled;
+    localStorage.setItem('aos_tools_enabled', String(toolsEnabled));
+  }
+
+  function selectPersona(pid) {
+    if (!pid) return;
+    activePersonaId = pid;
+    localStorage.setItem('aos_active_persona_id', pid);
+  }
 
   // Composer & upload state
   let promptText = $state('');
@@ -112,6 +145,12 @@
     } else {
       applyTheme(window.matchMedia('(prefers-color-scheme: dark)').matches);
     }
+    const savedThinking = localStorage.getItem('aos_thinking_enabled');
+    if (savedThinking !== null) thinkingEnabled = savedThinking !== 'false';
+    const savedTools = localStorage.getItem('aos_tools_enabled');
+    if (savedTools !== null) toolsEnabled = savedTools !== 'false';
+    const savedPersona = localStorage.getItem('aos_active_persona_id');
+    if (savedPersona) activePersonaId = savedPersona;
 
     const onMessage = (e) => {
       if (e.origin !== 'null') return;
@@ -163,6 +202,11 @@
     const onKey = (e) => {
       if (e.key === 'Escape') {
         if (fullscreenViz) fullscreenViz = null;
+        else if (personasModalOpen) personasModalOpen = false;
+        else if (sourcesModalItems) sourcesModalItems = null;
+        else if (promptTreeModal) promptTreeModal = null;
+        else if (attachMenuOpen) attachMenuOpen = false;
+        else if (editingMessageId) cancelEditingMessage();
         else if (modelsModalOpen) modelsModalOpen = false;
       }
     };
@@ -290,11 +334,14 @@
     }
   }
 
-  function startStarterPrompt(text, useAgent = false) {
-    agentMode = useAgent;
+  function startStarterPrompt(text, useTools = true) {
+    if (useTools && !toolsEnabled) {
+      toolsEnabled = true;
+      localStorage.setItem('aos_tools_enabled', 'true');
+    }
     promptText = text;
-    if (!useAgent && text === '') {
-      galleryInputEl?.click();
+    if (!useTools && text === '') {
+      attachMenuOpen = true;
       return;
     }
     sendMessage();
@@ -313,8 +360,48 @@
     messages = [];
   }
 
+  async function loadPersonas() {
+    try {
+      const res = await apiFetch('/api/personas');
+      personas = res.personas || [];
+      evolutionLog = res.evolution_log || [];
+      if (personas.length > 0 && !personas.some((p) => p.id === activePersonaId)) {
+        selectPersona(personas[0].id);
+      }
+    } catch {
+      // keep existing personas list
+    }
+  }
+
+  async function resolvePersonaEvolution(personaId, logId, approve) {
+    personasBusy = true;
+    try {
+      await apiFetch(`/api/personas/${personaId}/evolve/resolve`, {
+        method: 'POST',
+        json: { log_id: logId, approve },
+      });
+      await loadPersonas();
+    } catch (err) {
+      showErrorPopup('Evolution Error', err.message || 'Could not update persona evolution.');
+    } finally {
+      personasBusy = false;
+    }
+  }
+
+  async function rollbackPersonaDrift(personaId) {
+    personasBusy = true;
+    try {
+      await apiFetch(`/api/personas/${personaId}/rollback`, { method: 'POST', json: {} });
+      await loadPersonas();
+    } catch (err) {
+      showErrorPopup('Rollback Note', err.message || 'No applied evolution drift to revert.');
+    } finally {
+      personasBusy = false;
+    }
+  }
+
   async function loadInitialData() {
-    await Promise.all([loadModels(), loadConversations(), loadMemories(), loadArtifacts()]);
+    await Promise.all([loadModels(), loadConversations(), loadMemories(), loadArtifacts(), loadPersonas()]);
   }
 
   async function loadArtifacts() {
@@ -442,12 +529,6 @@
   async function onModelSelectChange(newVal, resetPin = false) {
     selectedModel = newVal;
     modelsModalOpen = false;
-    if (newVal !== 'auto') {
-      const target = models.find((m) => m.model_id === newVal);
-      if (target && !target.supports_tool_calling && agentMode) {
-        agentMode = false;
-      }
-    }
     if (activeConv) {
       const res = await apiFetch(`/api/conversations/${activeConv.id}`, {
         method: 'PATCH',
@@ -492,6 +573,8 @@
       setTimeout(() => {
         if (copiedMessageId === msg.id) copiedMessageId = '';
       }, 1800);
+    } else {
+      streamError = 'Clipboard copy unavailable in this browser context.';
     }
   }
 
@@ -720,11 +803,127 @@
     }
   }
 
+  function startEditingMessage(msg) {
+    if (streaming) return;
+    editingMessageId = msg.id;
+    editingDraftText = msg.content_text || '';
+  }
+
+  function cancelEditingMessage() {
+    editingMessageId = '';
+    editingDraftText = '';
+  }
+
+  async function selectMessageBranch(branchMessageId) {
+    if (streaming || !activeConv || !branchMessageId) return;
+    try {
+      const res = await apiFetch(`/api/conversations/${activeConv.id}/branches/select`, {
+        method: 'POST',
+        json: { message_id: branchMessageId },
+      });
+      activeConv = res.conversation || activeConv;
+      messages = res.messages || messages;
+    } catch (err) {
+      showErrorPopup('Branch Switch Failed', err.message || 'Could not switch prompt branch.');
+    }
+  }
+
+  async function submitEditedMessage(userMsg) {
+    if (streaming || !activeConv || !userMsg?.id) return;
+    const updatedText = editingDraftText.trim();
+    if (!updatedText) return;
+    editingMessageId = '';
+    editingDraftText = '';
+    dismissErrorPopup();
+
+    const tempAsstId = `a-edit-${Date.now()}`;
+    const msgIndex = messages.findIndex((m) => m.id === userMsg.id);
+    const preservedPrefix = msgIndex >= 0 ? messages.slice(0, msgIndex) : [];
+    messages = [
+      ...preservedPrefix,
+      {
+        ...userMsg,
+        content_text: updatedText,
+      },
+      {
+        id: tempAsstId,
+        role: 'assistant',
+        content_text: '',
+        thinking_text: '',
+        references: [],
+        status: 'streaming',
+        model_id: '',
+        tool_runs: [],
+        artifacts: [],
+      },
+    ];
+
+    streaming = true;
+    abortController = new AbortController();
+    await tick();
+    scrollToBottomImmediate();
+
+    try {
+      await streamConversationMessage(
+        activeConv.id,
+        {
+          content: updatedText,
+          selected_model: selectedModel,
+          persona_id: activePersonaId,
+          enable_tools: toolsEnabled && modelSupportsTools,
+          enable_thinking: thinkingEnabled,
+          edit_message_id: userMsg.id,
+        },
+        {
+          signal: abortController.signal,
+          onEvent: (eventName, data) => handleAgentEvent(tempAsstId, eventName, data),
+        }
+      );
+      await Promise.all([loadConversations(), loadModels(), loadMemories(), loadArtifacts()]);
+      if (!pendingApproval) {
+        const refreshed = await apiFetch(`/api/conversations/${activeConv.id}`);
+        activeConv = refreshed.conversation;
+        const prevAsst = messages.find((m) => m.id === tempAsstId);
+        const lastRecalled = prevAsst?.recalled_items || [];
+        const lastThinking = prevAsst?.thinking_text || '';
+        const lastRefs = prevAsst?.references || [];
+        messages = refreshed.messages.map((rm, idx) =>
+          idx === refreshed.messages.length - 1 && rm.role === 'assistant'
+            ? {
+                ...rm,
+                recalled_items: lastRecalled,
+                thinking_text: lastThinking || rm.thinking_text || '',
+                references: lastRefs.length > 0 ? lastRefs : (rm.references || []),
+              }
+            : rm
+        );
+      }
+    } catch (err) {
+      if (!pendingApproval) {
+        try {
+          const refreshed = await apiFetch(`/api/conversations/${activeConv.id}`);
+          messages = refreshed.messages;
+        } catch {
+          // ignore
+        }
+        showErrorPopup('Edit Resend Failed', err.message || 'Could not regenerate edited prompt.');
+      }
+    } finally {
+      streaming = false;
+      abortController = null;
+      await tick();
+      startAutoScrollBottom();
+    }
+  }
+
   function rerunPromptInAgent(msgIndex) {
     if (streaming) return;
     for (let i = msgIndex - 1; i >= 0; i -= 1) {
       if (messages[i]?.role === 'user' && messages[i]?.content_text?.trim()) {
-        agentMode = true;
+        if (!toolsEnabled) {
+          toolsEnabled = true;
+          localStorage.setItem('aos_tools_enabled', 'true');
+        }
         promptText = messages[i].content_text;
         sendMessage();
         return;
@@ -748,8 +947,13 @@
 
     dismissErrorPopup();
 
-    // If the interrupted turn used Agent Tools (or Agent mode is active without attachments), re-run as Agent task.
-    if ((targetAsst.tool_runs && targetAsst.tool_runs.length > 0) || (agentMode && !(prevUser.attachments?.length > 0))) {
+    // Auto-route multi-step or prior tool runs via /api/tasks/stream when tools are enabled.
+    const shouldUseAgentTask =
+      toolsEnabled &&
+      modelSupportsTools &&
+      !(prevUser.attachments?.length > 0) &&
+      ((targetAsst.tool_runs && targetAsst.tool_runs.length > 0) || isAutonomousTaskPrompt(prevUser.content_text));
+    if (shouldUseAgentTask) {
       rerunPromptInAgent(msgIdx);
       return;
     }
@@ -782,7 +986,10 @@
         {
           content: prevUser.content_text || '',
           selected_model: selectedModel,
+          persona_id: activePersonaId,
           replace_assistant_id: targetId,
+          enable_tools: toolsEnabled && modelSupportsTools,
+          enable_thinking: thinkingEnabled,
         },
         {
           signal: abortController.signal,
@@ -881,27 +1088,27 @@
   }
 
   async function handleImageFiles(fileList) {
+    attachMenuOpen = false;
     if (!fileList || fileList.length === 0) return;
-    if (!canAttachImages) {
-      showErrorPopup(
-        'Image Unavailable',
-        !modelSupportsVision
-          ? 'Selected model does not support images. Switch to Auto or a Vision model.'
-          : 'Switch from Agent Tools to Chat mode to attach images.'
-      );
-      return;
-    }
     if (pendingImages.length >= 4) {
-      showErrorPopup('Upload Limit', 'Maximum 4 images per message.');
+      showErrorPopup('Upload Limit', 'Maximum 4 attachments per message.');
       return;
     }
     uploadingImage = true;
     dismissErrorPopup();
     try {
       for (const rawFile of Array.from(fileList).slice(0, 4 - pendingImages.length)) {
-        const compressed = await compressImageForUpload(rawFile);
+        const isPdf = rawFile.type === 'application/pdf' || (rawFile.name || '').toLowerCase().endsWith('.pdf');
+        if (!isPdf && !canAttachImages) {
+          showErrorPopup(
+            'Image Unavailable',
+            'Selected model does not support images. Switch to Auto / a Vision model, or upload a PDF instead.'
+          );
+          continue;
+        }
+        const uploadPayload = isPdf ? rawFile : await compressImageForUpload(rawFile);
         const form = new FormData();
-        form.append('file', compressed);
+        form.append('file', uploadPayload);
         const uploaded = await apiFetch('/api/files/upload', {
           method: 'POST',
           body: form,
@@ -912,13 +1119,15 @@
             id: uploaded.id,
             url: uploaded.url,
             filename: uploaded.filename,
-            nimBytes: uploaded.nim_bytes,
-            previewUrl: URL.createObjectURL(compressed),
+            nimBytes: uploaded.nim_bytes || 0,
+            isPdf,
+            pageCount: uploaded.page_count || 1,
+            previewUrl: isPdf ? '' : URL.createObjectURL(uploadPayload),
           },
         ];
       }
     } catch (err) {
-      showErrorPopup('Image Upload Failed', err.message);
+      showErrorPopup('Attachment Upload Failed', err.message);
     } finally {
       uploadingImage = false;
     }
@@ -955,11 +1164,15 @@
 
   function handleAgentEvent(tempAsstId, eventName, data) {
     if (eventName === 'user_saved') {
-      if (data.recalled_items && data.recalled_items.length > 0) {
-        messages = messages.map((m) =>
-          m.id === tempAsstId ? { ...m, recalled_items: data.recalled_items } : m
-        );
-      }
+      messages = messages.map((m) =>
+        m.id === tempAsstId
+          ? {
+              ...m,
+              ...(data.recalled_items?.length > 0 ? { recalled_items: data.recalled_items } : {}),
+              ...(data.prompt_tree ? { prompt_tree: data.prompt_tree } : {}),
+            }
+          : m
+      );
     } else if (eventName === 'meta') {
       messages = messages.map((m) =>
         m.id === tempAsstId ? { ...m, model_id: data.model_id } : m
@@ -992,10 +1205,14 @@
       messages = messages.map((m) => {
         if (m.id !== tempAsstId) return m;
         const tools = (m.tool_runs || []).map((t) =>
-          t.step_no === data.step_no ? { ...t, ...data } : t
+          (t.step_no === data.step_no && (!t.tool_name || !data.tool_name || t.tool_name === data.tool_name))
+            ? { ...t, ...data }
+            : t
         );
         return { ...m, tool_runs: tools };
       });
+    } else if (eventName === 'task_progress') {
+      // Structured task telemetry received; lifecycle updates cleanly via tool/token events
     } else if (eventName === 'artifact_created') {
       messages = messages.map((m) =>
         m.id === tempAsstId ? { ...m, artifacts: [...(m.artifacts || []), data] } : m
@@ -1108,13 +1325,18 @@
     scrollToBottomImmediate();
 
     try {
-      if (agentMode && atts.length === 0) {
+      const routeToAgentTask =
+        toolsEnabled && modelSupportsTools && atts.length === 0 && isAutonomousTaskPrompt(text);
+      if (routeToAgentTask) {
         await streamSsePost(
           '/api/tasks/stream',
           {
             conversation_id: activeConv.id,
             goal: text,
             selected_model: selectedModel,
+            persona_id: activePersonaId,
+            enable_tools: true,
+            enable_thinking: thinkingEnabled,
           },
           {
             signal: abortController.signal,
@@ -1128,6 +1350,9 @@
             content: text,
             attachment_ids: atts.map((a) => a.id),
             selected_model: selectedModel,
+            persona_id: activePersonaId,
+            enable_tools: toolsEnabled && modelSupportsTools,
+            enable_thinking: thinkingEnabled,
           },
           {
             signal: abortController.signal,
@@ -1218,9 +1443,10 @@
       ? models.length === 0 || models.some((m) => m.supports_tool_calling && m.status === 'active')
       : Boolean(activeModelEntry?.supports_tool_calling)
   );
-  let canAttachImages = $derived(modelSupportsVision && !agentMode);
-  let canUseAgentMode = $derived(modelSupportsTools && pendingImages.length === 0);
-  let blockedPendingImages = $derived(pendingImages.length > 0 && !modelSupportsVision);
+  let canAttachImages = $derived(modelSupportsVision);
+  let canUseAgentMode = $derived(modelSupportsTools && toolsEnabled && pendingImages.every((p) => p.isPdf));
+  let blockedPendingImages = $derived(pendingImages.some((p) => !p.isPdf) && !modelSupportsVision);
+  let activePersonaEntry = $derived(personas.find((p) => p.id === activePersonaId) || personas[0] || null);
   let activeModelLabel = $derived.by(() => {
     if (selectedModel === 'auto') {
       const m = pinnedModelEntry || topModel;
@@ -2268,28 +2494,88 @@
                   {/if}
 
                   {#if msg.role === 'user'}
-                    <div class="whitespace-pre-wrap break-words">{msg.content_text}</div>
-                    {#if msg.content_text}
-                      <div class="mt-2 flex items-center justify-end gap-2 text-[11px] opacity-85">
-                        {#if selectionDraft.msgId === msg.id && selectionDraft.text}
+                    {#if editingMessageId === msg.id}
+                      <div class="space-y-2 min-w-[220px]">
+                        <textarea
+                          rows="3"
+                          bind:value={editingDraftText}
+                          class="w-full rounded-xl bg-black/25 border border-white/25 px-3 py-2 text-sm text-[var(--aos-accent-contrast)] placeholder:text-white/60 focus:outline-none"
+                          placeholder="Edit your prompt…"
+                        ></textarea>
+                        <div class="flex items-center justify-end gap-2 text-[11px]">
                           <button
                             type="button"
-                            onclick={copySelectedSnippet}
-                            class="rounded-lg bg-black/20 px-2 py-0.5 font-medium hover:bg-black/30"
+                            onclick={cancelEditingMessage}
+                            class="rounded-lg bg-black/20 px-2.5 py-1 font-medium hover:bg-black/30"
                           >
-                            {copiedMessageId === `sel:${msg.id}` ? 'Selection copied' : 'Copy selection'}
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!editingDraftText.trim() || streaming}
+                            onclick={() => submitEditedMessage(msg)}
+                            class="rounded-lg bg-white text-black px-2.5 py-1 font-semibold hover:opacity-90 disabled:opacity-50"
+                          >
+                            Save & Regenerate
+                          </button>
+                        </div>
+                      </div>
+                    {:else}
+                      <div class="whitespace-pre-wrap break-words">{msg.content_text}</div>
+                      <div class="mt-2 flex flex-wrap items-center justify-end gap-2 text-[11px] opacity-90">
+                        {#if msg.siblings && msg.siblings.length > 1}
+                          {@const curBranchIdx = Math.max(0, msg.siblings.findIndex((s) => s.id === msg.id))}
+                          <div class="inline-flex items-center gap-1 rounded-lg bg-black/20 px-1.5 py-0.5 aos-tabular">
+                            <button
+                              type="button"
+                              aria-label="Previous prompt branch"
+                              disabled={streaming}
+                              onclick={() => selectMessageBranch(msg.siblings[(curBranchIdx - 1 + msg.siblings.length) % msg.siblings.length].id)}
+                              class="px-1 hover:opacity-100 opacity-80"
+                            >&lsaquo;</button>
+                            <span class="font-medium">{curBranchIdx + 1}/{msg.siblings.length}</span>
+                            <button
+                              type="button"
+                              aria-label="Next prompt branch"
+                              disabled={streaming}
+                              onclick={() => selectMessageBranch(msg.siblings[(curBranchIdx + 1) % msg.siblings.length].id)}
+                              class="px-1 hover:opacity-100 opacity-80"
+                            >&rsaquo;</button>
+                          </div>
+                        {/if}
+                        {#if msg.content_text}
+                          {#if selectionDraft.msgId === msg.id && selectionDraft.text}
+                            <button
+                              type="button"
+                              onclick={copySelectedSnippet}
+                              class="rounded-lg bg-black/20 px-2 py-0.5 font-medium hover:bg-black/30"
+                            >
+                              {copiedMessageId === `sel:${msg.id}` ? 'Selection copied' : 'Copy selection'}
+                            </button>
+                          {/if}
+                          <button
+                            type="button"
+                            disabled={streaming}
+                            onclick={() => startEditingMessage(msg)}
+                            class="rounded-lg bg-black/15 px-2 py-0.5 font-medium hover:bg-black/25 flex items-center gap-1 disabled:opacity-50"
+                            aria-label="Edit prompt"
+                          >
+                            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                            </svg>
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onclick={() => copyFullMessage(msg)}
+                            class="rounded-lg bg-black/15 px-2 py-0.5 font-medium hover:bg-black/25 flex items-center gap-1"
+                          >
+                            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                            </svg>
+                            <span>{copiedMessageId === msg.id ? 'Copied' : 'Copy'}</span>
                           </button>
                         {/if}
-                        <button
-                          type="button"
-                          onclick={() => copyFullMessage(msg)}
-                          class="rounded-lg bg-black/15 px-2 py-0.5 font-medium hover:bg-black/25 flex items-center gap-1"
-                        >
-                          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-                          </svg>
-                          <span>{copiedMessageId === msg.id ? 'Copied' : 'Copy'}</span>
-                        </button>
                       </div>
                     {/if}
                   {:else}
@@ -2298,69 +2584,32 @@
                         <div class="flex items-center gap-2 min-w-0 flex-wrap">
                           <span class="truncate" translate="no">{msg.model_id}</span>
                           {#if msg.status === 'streaming'}
-                            <span class="text-[var(--aos-accent)]">streaming…</span>
+                            <span class="text-[var(--aos-accent)]">live</span>
                           {:else if msg.status === 'waiting_approval'}
                             <span class="text-[var(--aos-warn)]">awaiting approval</span>
                           {:else if msg.status === 'partial_interrupted'}
                             <span class="text-[var(--aos-warn)]">partial saved</span>
                           {/if}
                         </div>
-                      </div>
-                    {/if}
-
-                    {#if msg.status === 'streaming'}
-                      {@const runningTool = (msg.tool_runs || []).find((t) => t.status === 'running')}
-                      {#if runningTool}
-                        <div class="mb-2.5 rounded-xl border border-[var(--aos-accent)]/40 bg-[var(--aos-accent-soft)] p-3 flex items-center gap-3" aria-live="polite">
-                          <div class="aos-viz-spinner shrink-0" aria-hidden="true"></div>
-                          <div class="min-w-0 flex-1 space-y-1">
-                            <div class="text-xs font-semibold text-[var(--aos-accent)] flex items-center gap-2">
-                              <span>Running code: #{runningTool.step_no} {runningTool.tool_name}</span>
-                            </div>
-                            <div class="aos-shimmer-line w-3/4"></div>
-                          </div>
-                        </div>
-                      {/if}
-                    {/if}
-
-                    {#if msg.tool_runs && msg.tool_runs.length > 0}
-                      <div class="mb-2">
-                        <button
-                          type="button"
-                          onclick={() => (expandedToolGroups = { ...expandedToolGroups, [msg.id]: !expandedToolGroups[msg.id] })}
-                          class="inline-flex items-center gap-1.5 rounded-full border aos-border aos-elevated px-2.5 py-1 text-xs font-medium aos-tabular"
-                        >
-                          <svg class="w-3.5 h-3.5 text-[var(--aos-accent)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/>
-                          </svg>
-                          <span>Ran {msg.tool_runs.length} tool{msg.tool_runs.length > 1 ? 's' : ''}</span>
-                        </button>
-                        {#if expandedToolGroups[msg.id]}
-                          <div class="mt-1.5 space-y-1.5">
-                            {#each msg.tool_runs as tr (tr.step_no)}
-                              <div class="rounded-xl border aos-border aos-elevated p-2.5 text-[11px] aos-mono">
-                                <div class="flex items-center justify-between gap-2 text-[var(--aos-accent)] aos-tabular">
-                                  <span class="flex items-center gap-1.5">
-                                    {#if tr.status === 'running'}
-                                      <svg class="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                                        <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-                                      </svg>
-                                    {/if}
-                                    <span>#{tr.step_no} {tr.tool_name}</span>
-                                  </span>
-                                  <span>{tr.status}{tr.duration_ms ? ` (${tr.duration_ms} ms)` : ''}</span>
-                                </div>
-                                {#if tr.output_preview}
-                                  <div class="mt-1 text-[var(--aos-muted)] whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
-                                    {tr.output_preview}
-                                  </div>
-                                {/if}
-                              </div>
-                            {/each}
-                          </div>
+                        {#if msg.prompt_tree}
+                          <button
+                            type="button"
+                            onclick={() => (promptTreeModal = msg.prompt_tree)}
+                            class="inline-flex items-center gap-1 rounded-full border aos-border aos-elevated px-2 py-0.5 text-[10px] font-sans font-medium text-[var(--aos-accent)] hover:border-[var(--aos-accent)] transition-colors"
+                          >
+                            <span>Tree</span>
+                          </button>
                         {/if}
                       </div>
                     {/if}
+
+                    {@const activityItems = buildActivityItems(msg)}
+                    <ActivityWindow
+                      {msg}
+                      {activityItems}
+                      expanded={Boolean(expandedToolGroups[msg.id])}
+                      onToggle={() => (expandedToolGroups = { ...expandedToolGroups, [msg.id]: !expandedToolGroups[msg.id] })}
+                    />
 
                     {#if msg.artifacts && msg.artifacts.length > 0}
                       <div class="flex flex-wrap gap-1.5 mb-2">
@@ -2401,43 +2650,7 @@
                       </div>
                     {/if}
 
-                    {#if msg.thinking_text}
-                      <div class="mb-2">
-                        <button
-                          type="button"
-                          onclick={() => (expandedThinkGroups = { ...expandedThinkGroups, [msg.id]: !expandedThinkGroups[msg.id] })}
-                          class="inline-flex items-center gap-1.5 rounded-full border border-[var(--aos-signal)]/35 bg-[var(--aos-signal-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--aos-signal)] aos-tabular"
-                        >
-                          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M12 2a4 4 0 0 0-4 4v1a3 3 0 0 0-3 3v1a3 3 0 0 0 2 2.83V16a4 4 0 0 0 4 4h2a4 4 0 0 0 4-4v-2.17A3 3 0 0 0 19 11v-1a3 3 0 0 0-3-3V6a4 4 0 0 0-4-4Z"/>
-                          </svg>
-                          <span>{msg.thinking && !msg.content_text ? 'Thinking…' : `Thought process (${msg.thinking_text.length} chars)`}</span>
-                        </button>
-                        {#if expandedThinkGroups[msg.id] || (msg.thinking && !msg.content_text)}
-                          <div class="mt-1.5 rounded-xl border aos-border aos-elevated p-2.5 text-xs text-[var(--aos-muted)] space-y-2">
-                            {#if msg.status === 'streaming' && !msg.content_text}
-                              <div class="aos-shimmer-line w-2/3"></div>
-                            {/if}
-                            <div class="border-l-2 border-[var(--aos-signal)]/50 pl-2.5 whitespace-pre-wrap break-words max-h-52 overflow-y-auto aos-mono text-[11px] leading-relaxed">
-                              {msg.thinking_text}
-                            </div>
-                          </div>
-                        {/if}
-                      </div>
-                    {/if}
-
-                    {#if msg.status === 'streaming' && !msg.content_text && !msg.thinking_text}
-                      <div class="space-y-2 py-1" aria-live="polite">
-                        <div class="flex items-center gap-2 text-xs text-[var(--aos-accent)]">
-                          <div class="aos-wave flex items-center gap-0.5" aria-hidden="true"><span></span><span></span><span></span></div>
-                          <span>{msg.tool_runs?.some((t) => t.status === 'running') ? 'Executing tools…' : msg.thinking ? 'Thinking…' : 'Connecting to model…'}</span>
-                        </div>
-                        <div class="space-y-1.5 max-w-xs">
-                          <div class="aos-shimmer-line w-full"></div>
-                          <div class="aos-shimmer-line w-3/4"></div>
-                        </div>
-                      </div>
-                    {:else if msg.content_text || msg.status === 'streaming'}
+                    {#if msg.content_text || (msg.status === 'streaming' && msg.content_text)}
                       <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
                       <div
                         class="prose-chat"
@@ -2456,47 +2669,19 @@
                       <div class="mt-2.5">
                         <button
                           type="button"
-                          onclick={() => (expandedRefGroups = { ...expandedRefGroups, [msg.id]: !expandedRefGroups[msg.id] })}
-                          class="inline-flex items-center gap-1.5 rounded-full border aos-border aos-elevated px-2.5 py-0.5 text-[11px] font-medium text-[var(--aos-text)] hover:border-[var(--aos-signal)] transition-colors aos-tabular"
+                          onclick={() => (sourcesModalItems = visibleRefs)}
+                          class="inline-flex items-center gap-2 rounded-full border aos-border aos-elevated px-2.5 py-1 text-[11px] font-medium text-[var(--aos-text)] hover:border-[var(--aos-signal)] transition-colors aos-tabular"
                         >
-                          <svg class="w-3.5 h-3.5 text-[var(--aos-signal)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-                          </svg>
-                          <span>References ({visibleRefs.length})</span>
-                        </button>
-                        {#if expandedRefGroups[msg.id] !== false}
-                          <div class="mt-1.5 grid gap-1.5">
-                            {#each visibleRefs as ref, rIdx (rIdx)}
-                              {#if ref.url}
-                                <a
-                                  href={ref.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  class="block rounded-xl border aos-border aos-elevated px-2.5 py-2 hover:border-[var(--aos-signal)] transition-colors text-xs"
-                                >
-                                  <div class="flex items-center gap-1.5">
-                                    <span class="rounded px-1.5 py-0.5 text-[10px] font-medium bg-[var(--aos-signal-soft)] text-[var(--aos-signal)] uppercase">{ref.type}</span>
-                                    <span class="font-medium truncate text-[var(--aos-text)]">{ref.title || ref.url}</span>
-                                  </div>
-                                  <div class="aos-mono text-[10px] text-[var(--aos-signal)] truncate mt-0.5">{ref.url}</div>
-                                  {#if ref.detail}
-                                    <div class="text-[11px] text-[var(--aos-muted)] line-clamp-2 mt-0.5">{ref.detail}</div>
-                                  {/if}
-                                </a>
-                              {:else}
-                                <div class="rounded-xl border aos-border aos-elevated px-2.5 py-2 text-xs">
-                                  <div class="flex items-center gap-1.5">
-                                    <span class="rounded px-1.5 py-0.5 text-[10px] font-medium bg-[var(--aos-accent-soft)] text-[var(--aos-accent)] uppercase">{ref.type}</span>
-                                    <span class="font-medium truncate">{ref.title}</span>
-                                  </div>
-                                  {#if ref.detail}
-                                    <div class="text-[11px] text-[var(--aos-muted)] mt-0.5 break-words">{ref.detail}</div>
-                                  {/if}
-                                </div>
-                              {/if}
+                          <span class="flex -space-x-1.5">
+                            {#each visibleRefs.slice(0, 3) as ref, dIdx (dIdx)}
+                              {@const dom = extractDomain(ref.url || ref.title)}
+                              <span class="h-4 w-4 rounded-full border border-[var(--aos-surface)] bg-[var(--aos-signal-soft)] text-[var(--aos-signal)] text-[9px] font-bold flex items-center justify-center uppercase">
+                                {dom.slice(0, 1)}
+                              </span>
                             {/each}
-                          </div>
-                        {/if}
+                          </span>
+                          <span>{visibleRefs.length} source{visibleRefs.length > 1 ? 's' : ''}</span>
+                        </button>
                       </div>
                     {/if}
 
@@ -2540,6 +2725,20 @@
                               <span>{copiedMessageId === `sel:${msg.id}` ? 'Selection copied' : 'Copy selection'}</span>
                             </button>
                           {/if}
+                        </div>
+
+                        <div class="ml-auto flex flex-wrap items-center gap-1.5">
+                          {#if !streaming && msg.content_text && (!msg.tool_runs || msg.tool_runs.length === 0)}
+                            <button
+                              type="button"
+                              disabled={!modelSupportsTools}
+                              title={modelSupportsTools ? 'Re-run this prompt with Tools' : 'Selected model does not support Tools'}
+                              onclick={() => rerunPromptInAgent(msgIdx)}
+                              class="inline-flex items-center gap-1 rounded-lg border border-[var(--aos-accent)]/40 bg-[var(--aos-accent-soft)] px-2.5 py-1 font-medium text-[var(--aos-accent)] hover:border-[var(--aos-accent)] transition-colors {modelSupportsTools ? '' : 'aos-cap-disabled'}"
+                            >
+                              <span>Run with Tools</span>
+                            </button>
+                          {/if}
                           {#if msg.status === 'partial_interrupted' || msg.status === 'failed' || msg.status === 'cancelled'}
                             <button
                               type="button"
@@ -2554,21 +2753,6 @@
                             </button>
                           {/if}
                         </div>
-
-                        {#if !streaming && msg.content_text && (!msg.tool_runs || msg.tool_runs.length === 0)}
-                          <button
-                            type="button"
-                            disabled={!modelSupportsTools}
-                            title={modelSupportsTools ? 'Re-run this prompt with Agent Tools' : 'Selected model does not support Agent Tools'}
-                            onclick={() => rerunPromptInAgent(msgIdx)}
-                            class="inline-flex items-center gap-1 rounded-lg border border-[var(--aos-accent)]/40 bg-[var(--aos-accent-soft)] px-2.5 py-1 font-medium text-[var(--aos-accent)] hover:border-[var(--aos-accent)] transition-colors {modelSupportsTools ? '' : 'aos-cap-disabled'}"
-                          >
-                            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                              <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/>
-                            </svg>
-                            <span>Run with Agent</span>
-                          </button>
-                        {/if}
                       </div>
                     {/if}
                   {/if}
@@ -2665,189 +2849,33 @@
           </div>
         {/if}
 
-        <!-- Composer -->
-        <footer class="shrink-0 border-t aos-border aos-surface p-2.5 sm:p-3 aos-safe-bottom">
-          <div class="max-w-3xl mx-auto space-y-2">
-            {#if pendingImages.length > 0}
-              <div class="flex flex-wrap gap-2">
-                {#each pendingImages as img (img.id)}
-                  <div class="relative">
-                    <img
-                      src={img.previewUrl}
-                      alt={img.filename}
-                      width="64"
-                      height="64"
-                      class="h-16 w-16 rounded-xl object-cover border aos-border"
-                    />
-                    <span class="absolute bottom-0.5 left-0.5 rounded bg-black/75 px-1 text-[10px] text-white aos-tabular">
-                      {Math.round(img.nimBytes / 1024)}KB
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${img.filename}`}
-                      onclick={() => removePendingImage(img.id)}
-                      class="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[var(--aos-danger)] text-white flex items-center justify-center"
-                    >
-                      <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
-                        <path d="M18 6 6 18M6 6l12 12"/>
-                      </svg>
-                    </button>
-                  </div>
-                {/each}
-              </div>
-            {/if}
-
-            <div class="flex items-center justify-between gap-2">
-              <div class="inline-flex rounded-xl border aos-border aos-elevated p-0.5 text-xs" role="group" aria-label="Execution mode">
-                <button
-                  type="button"
-                  disabled={streaming}
-                  aria-pressed={!agentMode}
-                  onclick={() => (agentMode = false)}
-                  class="rounded-lg px-2.5 py-1 font-medium transition-colors flex items-center gap-1.5 {!agentMode
-                    ? 'aos-surface text-[var(--aos-text)] shadow-sm'
-                    : 'text-[var(--aos-muted)] hover:text-[var(--aos-text)]'}"
-                >
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                  </svg>
-                  <span>Chat</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={streaming || !canUseAgentMode}
-                  aria-pressed={agentMode}
-                  title={!modelSupportsTools
-                    ? 'Selected model does not support tool calling'
-                    : pendingImages.length > 0
-                      ? 'Remove image attachments to use Agent Tools'
-                      : 'Enable autonomous Agent Tools'}
-                  onclick={() => (agentMode = true)}
-                  class="rounded-lg px-2.5 py-1 font-medium transition-colors flex items-center gap-1.5 {agentMode
-                    ? 'bg-[var(--aos-accent)] text-[var(--aos-accent-contrast)] shadow-sm'
-                    : 'text-[var(--aos-muted)] hover:text-[var(--aos-text)]'} {canUseAgentMode ? '' : 'aos-cap-disabled'}"
-                >
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/>
-                  </svg>
-                  <span>Agent Tools</span>
-                </button>
-              </div>
-
-              <div class="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={streaming}
-                  onclick={createNewConversation}
-                  aria-label="Start new chat"
-                  class="h-8 rounded-lg border aos-border px-2.5 text-xs font-medium hover:border-[var(--aos-accent)] hover:text-[var(--aos-accent)] disabled:opacity-50 transition-colors flex items-center gap-1"
-                >
-                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-                    <path d="M12 5v14M5 12h14"/>
-                  </svg>
-                  <span>New Chat</span>
-                </button>
-
-                <input
-                  bind:this={galleryInputEl}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  class="hidden"
-                  onchange={(e) => handleImageFiles(e.target.files)}
-                />
-                <input
-                  bind:this={cameraInputEl}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  class="hidden"
-                  onchange={(e) => handleImageFiles(e.target.files)}
-                />
-
-                <button
-                  type="button"
-                  aria-label="Upload image from gallery"
-                  title={!modelSupportsVision
-                    ? 'Selected model is text-only (switch to Auto or a Vision model)'
-                    : agentMode
-                      ? 'Switch to Chat mode to attach images'
-                      : 'Attach image from gallery'}
-                  disabled={uploadingImage || streaming || !canAttachImages}
-                  onclick={() => galleryInputEl?.click()}
-                  class="h-8 w-8 rounded-lg border aos-border flex items-center justify-center hover:bg-[var(--aos-elevated)] transition-colors {canAttachImages ? '' : 'aos-cap-disabled'}"
-                >
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
-                  </svg>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Capture photo with camera"
-                  title={!modelSupportsVision
-                    ? 'Selected model is text-only (switch to Auto or a Vision model)'
-                    : agentMode
-                      ? 'Switch to Chat mode to capture photos'
-                      : 'Capture photo with camera'}
-                  disabled={uploadingImage || streaming || !canAttachImages}
-                  onclick={() => cameraInputEl?.click()}
-                  class="h-8 w-8 rounded-lg border aos-border flex items-center justify-center hover:bg-[var(--aos-elevated)] transition-colors {canAttachImages ? '' : 'aos-cap-disabled'}"
-                >
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            {#if blockedPendingImages}
-              <div class="rounded-xl border border-[var(--aos-warn)]/40 bg-[var(--aos-warn-soft)] px-3 py-1.5 text-[11px] text-[var(--aos-warn)]">
-                Selected model does not support images. Switch to Auto / a Vision model or remove attached image(s).
-              </div>
-            {/if}
-
-            <div class="flex items-end gap-2">
-              <label for="chat-composer" class="sr-only">Message input</label>
-              <textarea
-                id="chat-composer"
-                bind:this={composerEl}
-                rows="1"
-                autocomplete="off"
-                bind:value={promptText}
-                oninput={autoResizeComposer}
-                onpaste={handlePaste}
-                onkeydown={handleKeyDown}
-                placeholder={uploadingImage
-                  ? 'Compressing & uploading image…'
-                  : agentMode
-                    ? 'Describe a task for Agent Tools…'
-                    : canAttachImages
-                      ? 'Ask anything or attach a photo…'
-                      : 'Ask a text question (selected model is text-only)…'}
-                class="flex-1 min-w-0 min-h-[42px] resize-none rounded-xl border aos-border aos-elevated px-3 py-2 text-sm leading-snug max-h-36 overflow-y-auto"
-              ></textarea>
-
-              {#if streaming}
-                <button
-                  type="button"
-                  onclick={stopStreaming}
-                  class="shrink-0 h-10 rounded-xl bg-[var(--aos-danger)] text-white px-3.5 text-xs font-medium"
-                >
-                  Stop
-                </button>
-              {:else}
-                <button
-                  type="button"
-                  disabled={uploadingImage || blockedPendingImages}
-                  onclick={sendMessage}
-                  class="shrink-0 h-10 rounded-xl bg-[var(--aos-accent)] hover:bg-[var(--aos-accent-hover)] disabled:opacity-50 text-[var(--aos-accent-contrast)] px-4 text-xs font-medium transition-colors"
-                >
-                  Send
-                </button>
-              {/if}
-            </div>
-          </div>
-        </footer>
+        <ComposerDock
+          bind:promptText
+          bind:composerEl
+          bind:galleryInputEl
+          bind:cameraInputEl
+          bind:attachMenuOpen
+          pendingAttachments={pendingImages}
+          uploadingAttachment={uploadingImage}
+          {streaming}
+          {thinkingEnabled}
+          {toolsEnabled}
+          {modelSupportsVision}
+          {modelSupportsTools}
+          activePersonaLabel={activePersonaEntry?.name || 'Persona'}
+          {blockedPendingImages}
+          onToggleThinking={toggleThinking}
+          onToggleTools={toggleTools}
+          onOpenPersonas={() => (personasModalOpen = true)}
+          onNewChat={createNewConversation}
+          onUploadFiles={handleImageFiles}
+          onRemoveAttachment={removePendingImage}
+          onAutoResize={autoResizeComposer}
+          onPaste={handlePaste}
+          onKeyDown={handleKeyDown}
+          onSend={sendMessage}
+          onStop={stopStreaming}
+        />
       </main>
     </div>
   {/if}
@@ -2947,4 +2975,18 @@
       </div>
     </div>
   {/if}
+
+  <SourcesModal items={sourcesModalItems} onClose={() => (sourcesModalItems = null)} />
+  <PromptTreeModal tree={promptTreeModal} onClose={() => (promptTreeModal = null)} />
+  <PersonasModal
+    open={personasModalOpen}
+    {personas}
+    {activePersonaId}
+    {evolutionLog}
+    busy={personasBusy}
+    onSelect={(pid) => selectPersona(pid)}
+    onResolveEvolution={resolvePersonaEvolution}
+    onRollback={rollbackPersonaDrift}
+    onClose={() => (personasModalOpen = false)}
+  />
 </div>

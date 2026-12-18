@@ -10,6 +10,7 @@ import com.agenticos.app.domain.model.Conversation
 import com.agenticos.app.domain.model.DeliverableFile
 import com.agenticos.app.domain.model.MemoryEntry
 import com.agenticos.app.domain.model.PromptComposer
+import com.agenticos.app.domain.model.PromptTreeParser
 import com.agenticos.app.domain.model.QuizBlock
 import com.agenticos.app.domain.model.QuizOption
 import com.agenticos.app.domain.model.RequestLifecycleState
@@ -115,7 +116,23 @@ class WorkspaceViewModel @Inject constructor(
             is WorkspaceUiEvent.RequestDeleteConversation -> confirmDeleteConversation(event.conversation)
             is WorkspaceUiEvent.DeleteConversation -> deleteConversation(event.conversationId)
             is WorkspaceUiEvent.PromptChanged -> _state.update { it.copy(promptText = event.value) }
-            WorkspaceUiEvent.ToggleAgentMode -> toggleAgentModeSafely()
+            WorkspaceUiEvent.ToggleThinking -> toggleThinking()
+            WorkspaceUiEvent.ToggleTools -> toggleToolsSafely()
+            is WorkspaceUiEvent.OpenAttachmentSheet -> _state.update { it.copy(showAttachmentSheet = event.open) }
+            is WorkspaceUiEvent.StartEditMessage -> _state.update {
+                it.copy(editingMessageId = event.messageId, editingDraftText = event.initialText)
+            }
+            is WorkspaceUiEvent.EditDraftChanged -> _state.update { it.copy(editingDraftText = event.value) }
+            WorkspaceUiEvent.CancelEditMessage -> _state.update {
+                it.copy(editingMessageId = null, editingDraftText = "")
+            }
+            is WorkspaceUiEvent.SubmitEditedMessage -> submitEditedMessage(event.messageId)
+            is WorkspaceUiEvent.SelectBranch -> selectConversationBranch(event.branchMessageId)
+            is WorkspaceUiEvent.OpenSourcesSheet -> _state.update { it.copy(activeSourcesSheet = event.references) }
+            WorkspaceUiEvent.CloseSourcesSheet -> _state.update { it.copy(activeSourcesSheet = null) }
+            is WorkspaceUiEvent.OpenPromptTreeSheet -> _state.update { it.copy(activePromptTreeSheet = event.tree) }
+            WorkspaceUiEvent.ClosePromptTreeSheet -> _state.update { it.copy(activePromptTreeSheet = null) }
+            WorkspaceUiEvent.ToggleAgentMode -> toggleToolsSafely()
             is WorkspaceUiEvent.AttachImages -> uploadImages(event.uris)
             is WorkspaceUiEvent.RemovePendingImage -> _state.update { st ->
                 st.copy(pendingImages = st.pendingImages.filterNot { it.id == event.attachmentId })
@@ -203,7 +220,9 @@ class WorkspaceViewModel @Inject constructor(
                         st.copy(
                             preferences = prefs,
                             selectedModelId = prefs.selectedModelId.ifBlank { "auto" },
-                            agentMode = prefs.agentModeEnabled,
+                            agentMode = prefs.toolsEnabled,
+                            thinkingEnabled = prefs.thinkingEnabled,
+                            toolsEnabled = prefs.toolsEnabled,
                         )
                     } else {
                         st.copy(preferences = prefs)
@@ -240,7 +259,9 @@ class WorkspaceViewModel @Inject constructor(
                     it.copy(
                         preferences = prefs,
                         selectedModelId = prefs.selectedModelId.ifBlank { "auto" },
-                        agentMode = prefs.agentModeEnabled,
+                        agentMode = prefs.toolsEnabled,
+                        thinkingEnabled = prefs.thinkingEnabled,
+                        toolsEnabled = prefs.toolsEnabled,
                         currentUser = cachedUser ?: it.currentUser,
                         showTutorialDialog = cachedUser != null && !prefs.tutorialCompleted,
                         tutorialInitialStep = 0,
@@ -250,8 +271,6 @@ class WorkspaceViewModel @Inject constructor(
                 val restoredConvId = savedStateHandle.get<String>(KEY_ACTIVE_CONV_ID)?.takeIf { it.isNotBlank() }
                 if (restoredConvId != null && _state.value.activeConversation == null) {
                     selectConversation(restoredConvId)
-                } else if (restoredConvId == null) {
-                    runCatching { personalityManager.applyDefaultForNewChat() }
                 }
 
                 var isOffline = false
@@ -320,30 +339,63 @@ class WorkspaceViewModel @Inject constructor(
         }
     }
 
-    private fun toggleAgentModeSafely() {
+    private fun toggleThinking() {
+        val next = !_state.value.thinkingEnabled
+        _state.update { it.copy(thinkingEnabled = next) }
+        viewModelScope.launch {
+            runCatching {
+                prefsAndExtensions.updatePreferences { it.copy(thinkingEnabled = next) }
+            }
+        }
+    }
+
+    private fun toggleToolsSafely() {
         val selected = _state.value.selectedModelId
         val activeObj = if (selected == "auto") null else _state.value.models.firstOrNull { it.modelId == selected }
         if (activeObj != null && !activeObj.supportsToolCalling) {
-            _state.update { it.copy(agentMode = false) }
-            _effects.trySend(WorkspaceUiEffect.ShowSnackbar("${activeObj.displayName} only supports Chat mode."))
+            _state.update { it.copy(toolsEnabled = false, agentMode = false) }
+            _effects.trySend(WorkspaceUiEffect.ShowSnackbar("${activeObj.displayName} does not support tool calling."))
             return
         }
-        val nextMode = !_state.value.agentMode
-        // Only change the composer mode for future requests; active request keeps its captured activeRequestMode.
-        _state.update { it.copy(agentMode = nextMode) }
+        val nextTools = !_state.value.toolsEnabled
+        _state.update { it.copy(toolsEnabled = nextTools, agentMode = nextTools) }
         viewModelScope.launch {
             runCatching {
-                prefsAndExtensions.updatePreferences { it.copy(agentModeEnabled = nextMode) }
+                prefsAndExtensions.updatePreferences { it.copy(toolsEnabled = nextTools, agentModeEnabled = nextTools) }
             }
         }
-        val activeMode = _state.value.activeRequestMode
-        if (_state.value.activeRequestId != null && activeMode != null) {
-            val activeLabel = if (activeMode == "agent") "Agent" else "Chat"
-            val nextLabel = if (nextMode) "Agent" else "Chat"
-            _effects.trySend(
-                WorkspaceUiEffect.ShowSnackbar("Active $activeLabel turn continues; next request will use $nextLabel.")
-            )
+    }
+
+    private fun selectConversationBranch(branchMessageId: String) {
+        val convId = _state.value.activeConversation?.id ?: return
+        if (_state.value.isStreaming) return
+        viewModelScope.launch {
+            runCatching {
+                conversationCatalog.selectBranch(convId, branchMessageId)
+            }.onSuccess { (conv, msgs) ->
+                _state.update { it.copy(activeConversation = conv, messages = msgs) }
+            }.onFailure { err ->
+                _effects.trySend(WorkspaceUiEffect.ShowSnackbar(err.message ?: "Failed to switch prompt branch"))
+            }
         }
+    }
+
+    private fun submitEditedMessage(origMessageId: String) {
+        val current = _state.value
+        val newText = current.editingDraftText.trim()
+        if (newText.isBlank() || current.activeRequestId != null || current.isStreaming) return
+        _state.update { it.copy(editingMessageId = null, editingDraftText = "") }
+        executeOutboundTurn(
+            contentText = newText,
+            attachments = emptyList(),
+            clearComposerOnLaunch = false,
+            editMessageId = origMessageId,
+            onFailure = null,
+        )
+    }
+
+    private fun toggleAgentModeSafely() {
+        toggleToolsSafely()
     }
 
     private fun selectPersonalityMidConversation(personalityId: String) {
@@ -417,7 +469,6 @@ class WorkspaceViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
-                personalityManager.applyDefaultForNewChat()
                 val persistedModel = _state.value.selectedModelId.ifBlank { "auto" }
                 val created = conversationCatalog.create(selectedModel = persistedModel)
                 _state.update {
@@ -568,18 +619,28 @@ class WorkspaceViewModel @Inject constructor(
         contentText: String,
         attachments: List<com.agenticos.app.domain.model.AttachmentItem>,
         clearComposerOnLaunch: Boolean,
+        editMessageId: String? = null,
         onFailure: (() -> Unit)?,
     ) {
         val requestId = UUID.randomUUID().toString()
-        val capturedMode = if (_state.value.agentMode && attachments.isEmpty()) "agent" else "chat"
-        val capturedModel = _state.value.selectedModelId.ifBlank { "auto" }
+        val stateSnap = _state.value
+        val manualModel = if (stateSnap.selectedModelId == "auto") null else stateSnap.models.firstOrNull { it.modelId == stateSnap.selectedModelId }
+        val modelSupportsTools = manualModel?.supportsToolCalling ?: true
+        val useTools = stateSnap.toolsEnabled && modelSupportsTools
+        val useThinking = stateSnap.thinkingEnabled
+        val capturedMode = if (useTools && attachments.isEmpty() && editMessageId == null && PromptTreeParser.isAutonomousTaskPrompt(contentText)) {
+            "agent"
+        } else {
+            "chat"
+        }
+        val capturedModel = stateSnap.selectedModelId.ifBlank { "auto" }
 
         // Claim request slot synchronously before any suspend call to prevent duplicate requests.
         _state.update {
             it.copy(
                 activeRequestId = requestId,
                 activeRequestMode = capturedMode,
-                requestLifecycle = RequestLifecycleState.PENDING,
+                requestLifecycle = RequestLifecycleState.PREPARING,
                 isStreaming = true,
                 activeToolName = null,
                 errorPopupMessage = null,
@@ -598,6 +659,7 @@ class WorkspaceViewModel @Inject constructor(
                 val userMsgId = "local-u-${UUID.randomUUID()}"
                 val asstMsgId = "local-a-${UUID.randomUUID()}"
 
+                val parsedTree = PromptTreeParser.parse(contentText)
                 val optimisticUser = ChatMessage(
                     id = userMsgId,
                     role = "user",
@@ -607,6 +669,7 @@ class WorkspaceViewModel @Inject constructor(
                     thinkingText = "",
                     errorDetail = null,
                     attachments = attachments,
+                    promptTree = parsedTree,
                 )
                 val optimisticAssistant = ChatMessage(
                     id = asstMsgId,
@@ -617,21 +680,35 @@ class WorkspaceViewModel @Inject constructor(
                     thinkingText = "",
                     errorDetail = null,
                     requestMode = capturedMode,
+                    promptTree = parsedTree,
                 )
 
-                _state.update {
-                    it.copy(
-                        requestLifecycle = RequestLifecycleState.PROCESSING,
-                        messages = it.messages + optimisticUser + optimisticAssistant,
-                        promptText = if (clearComposerOnLaunch) "" else it.promptText,
-                        pendingImages = if (clearComposerOnLaunch) emptyList() else it.pendingImages,
-                        selectedQuizSelections = if (clearComposerOnLaunch) emptyMap() else it.selectedQuizSelections,
-                        quizAttachmentSummary = if (clearComposerOnLaunch) null else it.quizAttachmentSummary,
+                _state.update { st ->
+                    val prefixMsgs = if (editMessageId != null) {
+                        val editIdx = st.messages.indexOfFirst { it.id == editMessageId }
+                        if (editIdx >= 0) st.messages.take(editIdx) else st.messages
+                    } else {
+                        st.messages
+                    }
+                    st.copy(
+                        requestLifecycle = RequestLifecycleState.PREPARING,
+                        messages = prefixMsgs + optimisticUser + optimisticAssistant,
+                        promptText = if (clearComposerOnLaunch) "" else st.promptText,
+                        pendingImages = if (clearComposerOnLaunch) emptyList() else st.pendingImages,
+                        selectedQuizSelections = if (clearComposerOnLaunch) emptyMap() else st.selectedQuizSelections,
+                        quizAttachmentSummary = if (clearComposerOnLaunch) null else st.quizAttachmentSummary,
                     )
                 }
 
                 val flow = if (capturedMode == "agent") {
-                    streamTurn.streamAgent(conv.id, contentText, capturedModel, promptLayers)
+                    streamTurn.streamAgent(
+                        conversationId = conv.id,
+                        goal = contentText,
+                        selectedModel = capturedModel,
+                        promptLayers = promptLayers,
+                        enableTools = useTools,
+                        enableThinking = useThinking,
+                    )
                 } else {
                     streamTurn.streamChat(
                         conversationId = conv.id,
@@ -640,6 +717,9 @@ class WorkspaceViewModel @Inject constructor(
                         selectedModel = capturedModel,
                         replaceAssistantId = null,
                         promptLayers = promptLayers,
+                        editMessageId = editMessageId,
+                        enableTools = useTools,
+                        enableThinking = useThinking,
                     )
                 }
                 collectSseTurn(requestId, capturedMode, conv.id, asstMsgId, flow, onFailure)
@@ -684,7 +764,7 @@ class WorkspaceViewModel @Inject constructor(
             st.copy(
                 activeRequestId = requestId,
                 activeRequestMode = capturedMode,
-                requestLifecycle = RequestLifecycleState.PROCESSING,
+                requestLifecycle = RequestLifecycleState.PREPARING,
                 messages = st.messages.map { m ->
                     if (m.id == targetMsg.id) {
                         m.copy(contentText = "", thinkingText = "", errorDetail = null, status = "streaming", timing = null)
@@ -702,7 +782,14 @@ class WorkspaceViewModel @Inject constructor(
             val promptLayers = PromptComposer.buildRequestLayers(personalityManager.currentConfig())
             val isServerId = !targetMsg.id.startsWith("local-")
             val flow = if (capturedMode == "agent" && !isServerId) {
-                streamTurn.streamAgent(convId, precedingUserText, capturedModel, promptLayers)
+                streamTurn.streamAgent(
+                    conversationId = convId,
+                    goal = precedingUserText,
+                    selectedModel = capturedModel,
+                    promptLayers = promptLayers,
+                    enableTools = current.toolsEnabled,
+                    enableThinking = current.thinkingEnabled,
+                )
             } else {
                 streamTurn.streamChat(
                     conversationId = convId,
@@ -711,6 +798,8 @@ class WorkspaceViewModel @Inject constructor(
                     selectedModel = capturedModel,
                     replaceAssistantId = if (isServerId) targetMsg.id else null,
                     promptLayers = promptLayers,
+                    enableTools = current.toolsEnabled,
+                    enableThinking = current.thinkingEnabled,
                 )
             }
             collectSseTurn(requestId, capturedMode, convId, targetMsg.id, flow, null)
@@ -727,7 +816,7 @@ class WorkspaceViewModel @Inject constructor(
             it.copy(
                 activeRequestId = requestId,
                 activeRequestMode = "agent",
-                requestLifecycle = RequestLifecycleState.PROCESSING,
+                requestLifecycle = RequestLifecycleState.PREPARING,
                 pendingApproval = null,
                 isStreaming = true,
                 errorPopupMessage = null,
@@ -760,21 +849,33 @@ class WorkspaceViewModel @Inject constructor(
                         is SseStreamEvent.UserSaved -> _state.update { st ->
                             st.copy(
                                 messages = st.messages.map { m ->
-                                    if (m.id == targetAssistantId) m.copy(recalledMemories = ev.recalled) else m
+                                    if (m.id == targetAssistantId) {
+                                        m.copy(
+                                            recalledMemories = ev.recalled,
+                                            promptTree = ev.promptTree ?: m.promptTree,
+                                        )
+                                    } else {
+                                        m
+                                    }
                                 },
                             )
                         }
                         is SseStreamEvent.Meta -> _state.update { st ->
                             st.copy(
-                                requestLifecycle = RequestLifecycleState.STREAMING,
+                                requestLifecycle = if (st.requestLifecycle == RequestLifecycleState.RESPONDING) {
+                                    RequestLifecycleState.RESPONDING
+                                } else {
+                                    RequestLifecycleState.PREPARING
+                                },
                                 messages = st.messages.map { m ->
                                     if (m.id == targetAssistantId) m.copy(modelId = ev.modelId ?: m.modelId) else m
                                 },
                             )
                         }
                         is SseStreamEvent.ThinkingDelta -> _state.update { st ->
+                            val hasContent = st.messages.firstOrNull { it.id == targetAssistantId }?.contentText?.isNotBlank() == true
                             st.copy(
-                                requestLifecycle = RequestLifecycleState.STREAMING,
+                                requestLifecycle = if (hasContent) RequestLifecycleState.RESPONDING else RequestLifecycleState.THINKING,
                                 messages = st.messages.map { m ->
                                     if (m.id == targetAssistantId) m.copy(thinkingText = m.thinkingText + ev.text) else m
                                 },
@@ -782,7 +883,7 @@ class WorkspaceViewModel @Inject constructor(
                         }
                         is SseStreamEvent.TokenDelta -> _state.update { st ->
                             st.copy(
-                                requestLifecycle = RequestLifecycleState.STREAMING,
+                                requestLifecycle = RequestLifecycleState.RESPONDING,
                                 activeToolName = null,
                                 messages = st.messages.map { m ->
                                     if (m.id == targetAssistantId) m.copy(contentText = m.contentText + ev.text) else m
@@ -790,15 +891,30 @@ class WorkspaceViewModel @Inject constructor(
                             )
                         }
                         is SseStreamEvent.ToolStarted -> _state.update {
-                            it.copy(requestLifecycle = RequestLifecycleState.PROCESSING, activeToolName = ev.toolName)
+                            it.copy(requestLifecycle = RequestLifecycleState.TOOL_EXECUTION, activeToolName = ev.toolName)
                         }
                         is SseStreamEvent.ToolFinished -> _state.update { st ->
+                            val hasContent = st.messages.firstOrNull { it.id == targetAssistantId }?.contentText?.isNotBlank() == true
                             st.copy(
+                                requestLifecycle = if (hasContent) RequestLifecycleState.RESPONDING else RequestLifecycleState.PREPARING,
                                 activeToolName = null,
                                 messages = st.messages.map { m ->
                                     if (m.id == targetAssistantId) m.copy(toolRuns = m.toolRuns + ev.run) else m
                                 },
                             )
+                        }
+                        is SseStreamEvent.TaskProgress -> _state.update { st ->
+                            if (st.activeRequestId == requestId) {
+                                st.copy(
+                                    requestLifecycle = if (st.activeToolName != null) {
+                                        RequestLifecycleState.TOOL_EXECUTION
+                                    } else {
+                                        RequestLifecycleState.PREPARING
+                                    },
+                                )
+                            } else {
+                                st
+                            }
                         }
                         is SseStreamEvent.ArtifactCreated -> _state.update { st ->
                             st.copy(
@@ -970,10 +1086,7 @@ class WorkspaceViewModel @Inject constructor(
                         st.copy(
                             activeRequestId = null,
                             activeRequestMode = null,
-                            requestLifecycle = if (st.requestLifecycle == RequestLifecycleState.STREAMING ||
-                                st.requestLifecycle == RequestLifecycleState.PROCESSING ||
-                                st.requestLifecycle == RequestLifecycleState.PENDING
-                            ) {
+                            requestLifecycle = if (st.requestLifecycle.isActive()) {
                                 RequestLifecycleState.COMPLETED
                             } else {
                                 st.requestLifecycle
@@ -1049,20 +1162,25 @@ class WorkspaceViewModel @Inject constructor(
         viewModelScope.launch {
             val cleanId = modelId.ifBlank { "auto" }
             val pickedObj = if (cleanId == "auto") null else _state.value.models.firstOrNull { it.modelId == cleanId }
-            val forceChatMode = pickedObj != null && !pickedObj.supportsToolCalling
-            val nextAgentMode = if (forceChatMode) false else _state.value.agentMode
+            val forceNoTools = pickedObj != null && !pickedObj.supportsToolCalling
+            val hadToolsEnabled = _state.value.toolsEnabled
+            val nextToolsEnabled = if (forceNoTools) false else hadToolsEnabled
 
             _state.update {
                 it.copy(
                     selectedModelId = cleanId,
-                    agentMode = nextAgentMode,
+                    agentMode = nextToolsEnabled,
+                    toolsEnabled = nextToolsEnabled,
                     showModelSheet = false,
                 )
             }
             runCatching {
                 prefsAndExtensions.updatePreferences {
-                    it.copy(selectedModelId = cleanId, agentModeEnabled = nextAgentMode)
+                    it.copy(selectedModelId = cleanId)
                 }
+            }
+            if (forceNoTools && hadToolsEnabled) {
+                _effects.send(WorkspaceUiEffect.ShowSnackbar("Selected model does not support tool calling — Tools paused for this model."))
             }
             val convId = _state.value.activeConversation?.id ?: return@launch
             try {

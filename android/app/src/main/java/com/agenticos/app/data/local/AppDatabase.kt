@@ -32,6 +32,10 @@ data class CachedMessageEntity(
     val attachmentsJson: String,
     val referencesJson: String,
     val toolRunsJson: String,
+    val branchIndex: Int = 0,
+    val siblingCount: Int = 1,
+    val siblingsJson: String = "[]",
+    val promptTreeJson: String = "",
     val createdAt: String,
     val sortOrder: Int,
 )
@@ -71,7 +75,7 @@ interface AosCacheDao {
 
 @Database(
     entities = [CachedConversationEntity::class, CachedMessageEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

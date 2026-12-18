@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = False  # True behind HTTPS Caddy/Nginx in production
     allow_registration: bool = True
 
-    # NVIDIA NIM Gateway
+    # NVIDIA NIM Gateway (server fallback disabled: each user must configure their own key)
     nvidia_api_key: str = ""
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
     nim_connect_timeout_s: float = 10.0
@@ -57,10 +57,17 @@ class Settings(BaseSettings):
     # External fallback (explicit opt-in only, disabled by default per Decision 5A)
     enable_external_fallback: bool = False
 
-    # Per-user API key & ephemeral file expiration (TTL)
-    require_user_api_key: bool = False
+    # Per-user API key enforcement (strictly per-user) & ephemeral file expiration (TTL)
+    require_user_api_key: bool = True
     file_ttl_hours: int = 48
     file_cleanup_interval_s: int = 300
+
+    # Intelligent Context Manager & Execution Policies
+    max_context_tokens: int = 16384
+    reserved_response_tokens: int = 2048
+    chat_max_tool_rounds: int = 3
+    agent_max_tool_retries: int = 2
+    expose_debug_context_stats: bool = True
 
 
 @lru_cache

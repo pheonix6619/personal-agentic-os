@@ -327,6 +327,72 @@ MIGRATIONS: list[tuple[int, str]] = [
         CREATE INDEX IF NOT EXISTS idx_artifacts_expires ON artifacts(expires_at);
         """,
     ),
+    (
+        8,
+        """
+        CREATE TABLE IF NOT EXISTS user_personas (
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            persona_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            is_built_in INTEGER NOT NULL DEFAULT 0,
+            raw_markdown TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, persona_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS persona_evolution_log (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            persona_id TEXT NOT NULL,
+            slider_key TEXT NOT NULL,
+            old_val REAL NOT NULL,
+            new_val REAL NOT NULL,
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('applied', 'pending', 'rejected', 'reverted')),
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_persona_evo_user_persona
+            ON persona_evolution_log(user_id, persona_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS user_model_metrics (
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            model_id TEXT NOT NULL REFERENCES model_registry(model_id) ON DELETE CASCADE,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK (status IN ('active', 'disabled', 'deprecated', 'unverified')),
+            circuit_state TEXT NOT NULL DEFAULT 'CLOSED'
+                CHECK (circuit_state IN ('CLOSED', 'OPEN', 'HALF_OPEN')),
+            consecutive_failures INTEGER NOT NULL DEFAULT 0,
+            cooldown_until INTEGER NOT NULL DEFAULT 0,
+            ewma_ttft_ms REAL,
+            ewma_total_ms REAL,
+            last_probe_at INTEGER NOT NULL DEFAULT 0,
+            last_success_at INTEGER NOT NULL DEFAULT 0,
+            last_http_status INTEGER,
+            last_error_code TEXT,
+            PRIMARY KEY (user_id, model_id)
+        );
+
+        ALTER TABLE provider_health_logs ADD COLUMN user_id TEXT;
+        CREATE INDEX IF NOT EXISTS idx_health_logs_user_created
+            ON provider_health_logs(user_id, created_at DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_single_owner
+            ON users(role) WHERE role = 'owner';
+        """,
+    ),
+    (
+        9,
+        """
+        ALTER TABLE messages ADD COLUMN parent_message_id TEXT;
+        ALTER TABLE messages ADD COLUMN branch_group_id TEXT;
+        ALTER TABLE messages ADD COLUMN branch_index INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE messages ADD COLUMN is_active_branch INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE messages ADD COLUMN prompt_tree_json TEXT;
+        CREATE INDEX IF NOT EXISTS idx_messages_parent
+            ON messages(conversation_id, parent_message_id);
+        CREATE INDEX IF NOT EXISTS idx_messages_branch_group
+            ON messages(conversation_id, branch_group_id, branch_index);
+        """,
+    ),
 ]
 
 

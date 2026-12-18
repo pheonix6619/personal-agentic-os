@@ -52,7 +52,8 @@ async def health(response: Response, settings: Settings = Depends(get_settings))
         "rss_mb": rss_mb,
         "models_closed": closed_cnt,
         "models_open": open_cnt,
-        "nvidia_key_configured": bool(settings.nvidia_api_key),
-        "require_user_api_key": settings.require_user_api_key,
+        "nvidia_key_configured": False,
+        "server_fallback_enabled": False,
+        "require_user_api_key": True,
         "file_ttl_hours": settings.file_ttl_hours,
     }

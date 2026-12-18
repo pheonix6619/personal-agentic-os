@@ -13,19 +13,21 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
 
 import httpx
-from ddgs import DDGS
 from docx import Document as DocxDocument
 from openpyxl import Workbook
-from selectolax.lexbor import LexborHTMLParser
-import typst
+try:
+    import typst
+except ImportError:  # pragma: no cover - optional on Android ARM64 test hosts
+    typst = None
 
 from .config import Settings
+from .context_manager import retrieve_relevant_document_chunks
 from .db import get_db
 from .memory import list_memories, upsert_memory
-from .security import utc_now_iso, validate_external_url
+from .security import utc_now_iso
+from .web_reach import reach_fetch, reach_fetch_batch, reach_search
 
 # Serialize memory-spiky document compilation and sandbox invocations.
 _doc_semaphore = asyncio.Semaphore(1)
@@ -290,63 +292,42 @@ async def tool_memory_save(
     return f"Saved memory [{row['category']}:{row['mem_key']}] = {row['value_text']}"
 
 
-async def tool_web_search(ctx: ToolContext, query: str, max_results: int = 5) -> str:
-    def _search() -> list[dict[str, Any]]:
-        return list(DDGS().text(query, max_results=min(8, max(1, max_results))))
+async def tool_document_search(ctx: ToolContext, query: str, top_k: int = 4) -> str:
+    chunks = retrieve_relevant_document_chunks(
+        ctx.settings,
+        ctx.user_id,
+        query,
+        top_k=min(6, max(1, int(top_k))),
+        max_total_chars=3800,
+    )
+    if not chunks:
+        return "No matching uploaded document digests found."
+    blocks = [f"[{c.source_name} · chunk {c.chunk_index + 1} · score={c.score:.1f}]\n{c.content}" for c in chunks]
+    return "\n\n".join(blocks)
 
-    try:
-        results = await asyncio.to_thread(_search)
-    except Exception as exc:
-        return f"Web search error: {exc}"
-    if not results:
-        return "No search results returned."
-    lines = ["<untrusted_web_search_results>"]
-    for idx, r in enumerate(results, 1):
-        title = str(r.get("title", ""))[:140]
-        href = str(r.get("href", ""))
-        body = str(r.get("body", ""))[:260]
-        lines.append(f"{idx}. {title}\n   URL: {href}\n   Snippet: {body}")
-    lines.append("</untrusted_web_search_results>")
-    return "\n".join(lines)
+
+async def tool_web_search(ctx: ToolContext, query: str, max_results: int = 5) -> str:
+    return await reach_search(ctx.http_client, query, max_results=max_results)
 
 
 async def tool_web_fetch(ctx: ToolContext, url: str, max_chars: int = 8000) -> str:
-    current_url = url.strip()
-    try:
-        for _ in range(4):
-            validate_external_url(current_url)
-            resp = await ctx.http_client.get(
-                current_url,
-                headers={"User-Agent": "AgenticOS-Research/1.0"},
-                follow_redirects=False,
-                timeout=15.0,
-            )
-            if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
-                current_url = urljoin(current_url, resp.headers["location"])
-                continue
-            break
-        else:
-            return "Error: too many redirects"
-    except Exception as exc:
-        return f"Fetch blocked or failed: {exc}"
+    return await reach_fetch(ctx.http_client, url, max_chars=max_chars)
 
-    if resp.status_code != 200:
-        return f"HTTP {resp.status_code} fetching {current_url}"
 
-    ctype = (resp.headers.get("content-type") or "").lower()
-    raw_bytes = resp.content[:1_500_000]
-    text_body = raw_bytes.decode("utf-8", errors="replace")
-
-    if "html" in ctype or "<html" in text_body[:400].lower():
-        tree = LexborHTMLParser(text_body)
-        for tag in tree.css("script,style,noscript,svg"):
-            tag.decompose()
-        extracted = tree.body.text(separator="\n", strip=True) if tree.body else tree.text(separator="\n", strip=True)
-    else:
-        extracted = text_body
-
-    clipped = extracted[: min(12000, max(500, max_chars))]
-    return f"<untrusted_web_content url=\"{current_url}\">\n{clipped}\n</untrusted_web_content>"
+async def tool_web_fetch_batch(
+    ctx: ToolContext,
+    urls: list[str],
+    topic_query: str = "",
+    min_success_ratio: float = 0.75,
+    max_total_chars: int = 11000,
+) -> str:
+    return await reach_fetch_batch(
+        ctx.http_client,
+        urls=urls,
+        topic_query=topic_query,
+        min_success_ratio=min_success_ratio,
+        max_total_chars=max_total_chars,
+    )
 
 
 async def tool_github_analyze(ctx: ToolContext, repo: str) -> str:
@@ -409,6 +390,8 @@ async def tool_generate_pdf(ctx: ToolContext, filename: str, title: str, section
 
     source_bytes = "\n\n".join(doc_lines).encode("utf-8")
 
+    if typst is None:
+        raise RuntimeError("PDF generation requires typst to be installed in this runtime.")
     async with _doc_semaphore:
         pdf_bytes = await asyncio.to_thread(typst.compile, source_bytes)
         out_path.write_bytes(pdf_bytes)
@@ -591,6 +574,99 @@ async def tool_render_drawsvg_video(
         f"```svg\n{cleaned}\n```"
     )
     return tool_msg, art
+
+
+def _validate_algorithm_trace_payload(title: str, raw_slides: Any) -> dict[str, Any]:
+    """Validate and normalize typed aos-slides tracer data cleanly (max 6 steps)."""
+    if isinstance(raw_slides, dict) and isinstance(raw_slides.get("slides"), list):
+        slide_list = raw_slides["slides"]
+    elif isinstance(raw_slides, list):
+        slide_list = raw_slides
+    else:
+        raise ValueError("Provide a list of 1-6 step objects in `slides` or produce `slides` in `python_code`.")
+
+    cleaned_slides: list[dict[str, Any]] = []
+    for idx, item in enumerate(slide_list[:6]):
+        if not isinstance(item, dict):
+            continue
+        step_no = int(item.get("step") or (idx + 1))
+        s_title = str(item.get("title") or item.get("heading") or f"Step {step_no}").strip()[:80]
+        caption = str(item.get("caption") or item.get("description") or item.get("summary") or "").strip()[:500]
+        entry: dict[str, Any] = {"step": step_no, "title": s_title, "caption": caption}
+        if item.get("code_line"):
+            entry["code_line"] = str(item.get("code_line")).strip()[:180]
+        if item.get("highlight_badge"):
+            entry["highlight_badge"] = str(item.get("highlight_badge")).strip()[:40]
+        for opt_key in ("array", "pointers", "grid", "nodes", "edges"):
+            if opt_key in item and item[opt_key] is not None:
+                entry[opt_key] = item[opt_key]
+        has_tracer = bool(
+            entry.get("caption")
+            or entry.get("array")
+            or entry.get("grid")
+            or entry.get("nodes")
+            or entry.get("edges")
+            or entry.get("code_line")
+        )
+        if has_tracer:
+            cleaned_slides.append(entry)
+
+    if not cleaned_slides:
+        raise ValueError("Algorithm trace contained zero non-empty steps.")
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", (title or "trace").lower()).strip("-")[:32] or "trace"
+    return {"id": f"trace-{safe_id}", "title": str(title or "Algorithm Trace").strip()[:80], "slides": cleaned_slides}
+
+
+async def tool_build_algorithm_trace(
+    ctx: ToolContext,
+    title: str,
+    slides: list[dict[str, Any]] | None = None,
+    python_code: str = "",
+) -> str:
+    """Validate or execute Python in sandbox to emit a verified typed aos-slides algorithm trace."""
+    raw_slides: Any = slides
+    if python_code and python_code.strip():
+        ws_root = user_workspace_root(ctx.settings, ctx.user_id)
+        tmp_dir = ws_root / ".sandbox_tmp"
+        tmp_dir.mkdir(exist_ok=True)
+        rel_json = f".sandbox_tmp/trace_{uuid.uuid4().hex[:8]}.json"
+        host_json = safe_workspace_path(ctx.settings, ctx.user_id, rel_json)
+        sandbox_json = f"/workspace/{rel_json}"
+        runner_src = (
+            "import json\n"
+            f"OUTPUT_TRACE = {sandbox_json!r}\n"
+            "_ns = {'slides': [], 'trace': None}\n"
+            f"exec(compile({python_code!r}, '<algo_trace>', 'exec'), _ns)\n"
+            "res = _ns.get('trace') if _ns.get('trace') is not None else _ns.get('slides')\n"
+            "with open(OUTPUT_TRACE, 'w', encoding='utf-8') as f:\n"
+            "    json.dump(res, f)\n"
+        )
+        script_file = tmp_dir / f"trace_run_{uuid.uuid4().hex[:8]}.py"
+        script_file.write_text(runner_src, encoding="utf-8")
+        try:
+            exec_out = await _run_in_bwrap(
+                ctx,
+                [sysconfig.get_config_var("BINDIR") and "/usr/bin/python3" or "python3", f"/workspace/.sandbox_tmp/{script_file.name}"],
+                timeout_s=10,
+            )
+            if not host_json.is_file():
+                return f"Error: algorithm trace script failed to produce output.\n{exec_out}"
+            raw_slides = json.loads(host_json.read_text(encoding="utf-8"))
+        finally:
+            script_file.unlink(missing_ok=True)
+            host_json.unlink(missing_ok=True)
+
+    try:
+        deck = _validate_algorithm_trace_payload(title, raw_slides)
+    except ValueError as exc:
+        return f"Error: {exc}"
+
+    encoded = json.dumps(deck, ensure_ascii=False, separators=(",", ":"))
+    return (
+        f"Verified algorithm trace ({len(deck['slides'])} steps). "
+        f"Embed this exact block between Intuition and Walkthrough:\n"
+        f"```aos-slides\n{encoded}\n```"
+    )
 
 
 def _sandbox_rlimits() -> None:
@@ -798,8 +874,23 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "document_search",
+            "description": "Retrieve relevant top-K chunks from the user's uploaded PDF digests and workspace Markdown/CSV files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "top_k": {"type": "integer", "default": 4},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "web_search",
-            "description": "Search the web using DuckDuckGo for current facts and references.",
+            "description": "Agent-Reach multi-backend web search (Exa highlights, DuckDuckGo, Wikipedia) returning excerpts and URLs.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -814,7 +905,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "web_fetch",
-            "description": "Fetch and extract readable text from a public HTTP/HTTPS web page.",
+            "description": "Agent-Reach resilient single-URL extractor (clean article DOM/JSON-LD, Jina Reader, Exa, plus GitHub/Reddit/YouTube & fresh search recovery on block).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -822,6 +913,30 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "max_chars": {"type": "integer", "default": 8000},
                 },
                 "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_fetch_batch",
+            "description": "Fetch a checklist of 2-8 URLs concurrently with a 75% readable-source threshold; automatically runs a fresh search to replace blocked/403 URLs if fewer than 75% succeed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "urls": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Ordered checklist of URLs from web_search to extract.",
+                    },
+                    "topic_query": {
+                        "type": "string",
+                        "description": "Topic search query used to find open-web replacement URLs if <75% of the checklist succeeds.",
+                    },
+                    "min_success_ratio": {"type": "number", "default": 0.75},
+                    "max_total_chars": {"type": "integer", "default": 11000},
+                },
+                "required": ["urls"],
             },
         },
     },
@@ -943,6 +1058,29 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "build_algorithm_trace",
+            "description": "Run Python in sandbox (or pass structured step dicts) to verify exact array swaps, pointer indices, DP grids, and graph states into a validated aos-slides JSON deck.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "python_code": {
+                        "type": "string",
+                        "description": "Optional Python code assigning a 2-6 item list `slides` (or `trace` dict) using exact concrete example values.",
+                    },
+                    "slides": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Direct step dicts (max 6) if already computed.",
+                    },
+                },
+                "required": ["title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_python",
             "description": "Run Python 3 code inside an isolated offline bubblewrap sandbox (256 MB RAM, 15s timeout, /workspace access only).",
             "parameters": {
@@ -1030,10 +1168,20 @@ async def execute_tool(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -
             args.get("tags", ""),
             bool(args.get("pinned", False)),
         ), None
+    if tool_name == "document_search":
+        return await tool_document_search(ctx, args["query"], int(args.get("top_k", 4))), None
     if tool_name == "web_search":
         return await tool_web_search(ctx, args["query"], int(args.get("max_results", 5))), None
     if tool_name == "web_fetch":
         return await tool_web_fetch(ctx, args["url"], int(args.get("max_chars", 8000))), None
+    if tool_name == "web_fetch_batch":
+        return await tool_web_fetch_batch(
+            ctx,
+            list(args.get("urls") or []),
+            str(args.get("topic_query") or ""),
+            float(args.get("min_success_ratio", 0.75)),
+            int(args.get("max_total_chars", 11000)),
+        ), None
     if tool_name == "github_analyze":
         return await tool_github_analyze(ctx, args["repo"]), None
     if tool_name == "generate_pdf":
@@ -1060,8 +1208,193 @@ async def execute_tool(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -
             args.get("filename", "animation"),
         )
         return msg, (art or None)
+    if tool_name == "build_algorithm_trace":
+        return await tool_build_algorithm_trace(
+            ctx,
+            args.get("title", "Algorithm Trace"),
+            args.get("slides"),
+            str(args.get("python_code") or ""),
+        ), None
     if tool_name == "run_python":
         return await tool_run_python(ctx, args["code"], int(args.get("timeout_s", 15))), None
     if tool_name == "run_shell":
         return await tool_run_shell(ctx, args["command"], int(args.get("timeout_s", 15))), None
     return f"Unknown tool: {tool_name}", None
+
+
+# Shared Tool Strategy Separation + Safe Tool Runtime Helpers
+CHAT_TOOL_NAMES: frozenset[str] = frozenset({
+    "web_search",
+    "web_fetch",
+    "web_fetch_batch",
+    "memory_search",
+    "document_search",
+    "github_analyze",
+    "render_html_visual",
+})
+
+_UNTRUSTED_WRAPPER_RE = re.compile(
+    r"</?(?:untrusted_web_content|untrusted_web_search_results|untrusted_github_repo)(?:\s+[^>]*)?>",
+    re.IGNORECASE,
+)
+_TOOL_ERROR_HTTP_RE = re.compile(r"^HTTP\s+[45]\d{2}\b", re.IGNORECASE)
+_SEARCH_ITEM_RE = re.compile(
+    r"^\d+\.\s+(.+?)\n\s+URL:\s+(https?://\S+)\n\s+Snippet:\s*(.+)$",
+    re.MULTILINE,
+)
+
+
+def get_tool_definitions_for_mode(
+    mode: str,
+    plugins: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Return shared tool schemas filtered by user plugins and execution mode ('chat' vs 'agent')."""
+    disabled = {p.get("id") for p in (plugins or []) if p.get("enabled") is False}
+    plugin_map = {
+        "web_search": {"web_search", "web_fetch", "web_fetch_batch"},
+        "python_sandbox": {"run_python"},
+        "workspace_git": {"workspace_git"},
+        "doc_builders": {"generate_pdf", "generate_xlsx", "generate_docx"},
+    }
+    blocked: set[str] = set()
+    for pid in disabled:
+        blocked.update(plugin_map.get(str(pid), set()))
+
+    result: list[dict[str, Any]] = []
+    for td in TOOL_DEFINITIONS:
+        fname = (td.get("function") or {}).get("name", "")
+        if fname in blocked:
+            continue
+        if mode == "chat" and fname not in CHAT_TOOL_NAMES:
+            continue
+        result.append(td)
+    return result
+
+
+def repair_tool_json(raw: Any) -> dict[str, Any]:
+    """Repair common LLM malformed JSON arguments (e.g. unclosed braces or trailing commas)."""
+    if isinstance(raw, dict):
+        return raw
+    txt = str(raw or "{}").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```[a-zA-Z]*\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt)
+    try:
+        parsed = json.loads(txt)
+        return parsed if isinstance(parsed, dict) else {"value": parsed}
+    except json.JSONDecodeError:
+        balanced = txt.rstrip().rstrip(",")
+        open_b, close_b = balanced.count("{"), balanced.count("}")
+        if open_b > close_b:
+            balanced += "}" * (open_b - close_b)
+        try:
+            parsed = json.loads(balanced)
+            return parsed if isinstance(parsed, dict) else {"value": parsed}
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Malformed tool JSON arguments: {exc}") from exc
+
+
+def clean_tool_output_preview(out_text: str) -> str:
+    """Strip internal XML trust-boundary wrappers before streaming UI previews."""
+    return _UNTRUSTED_WRAPPER_RE.sub("", out_text or "").strip()[:500]
+
+
+def is_tool_error_output(out_text: str) -> bool:
+    """Detect structured or string-returned tool failures for accurate UI status & retry decisions."""
+    txt = (out_text or "").strip()
+    if not txt:
+        return False
+    prefixes = (
+        "Web search error:",
+        "Web batch fetch error:",
+        "No search results returned.",
+        "Fetch blocked or failed:",
+        "File not found:",
+        "Path not found:",
+        "Directory not found:",
+        "Malformed ",
+        "Error:",
+        "Tool error (",
+        "POLICY BLOCKED:",
+    )
+    return txt.startswith(prefixes) or bool(_TOOL_ERROR_HTTP_RE.match(txt))
+
+
+def extract_tool_references(tool_name: str, args: dict[str, Any], out_text: str) -> list[dict[str, str]]:
+    """Extract structured source references from tool outputs for UI attribution."""
+    refs: list[dict[str, str]] = []
+    if tool_name == "web_search":
+        for m in _SEARCH_ITEM_RE.finditer(out_text or ""):
+            refs.append(
+                {
+                    "type": "web",
+                    "title": m.group(1).strip()[:120],
+                    "url": m.group(2).strip(),
+                    "detail": m.group(3).strip()[:180],
+                }
+            )
+    elif tool_name == "web_fetch" and args.get("url") and not is_tool_error_output(out_text):
+        url_m = re.match(r'^<untrusted_web_content\s+url="([^"]+)">', out_text or "")
+        url = url_m.group(1).strip() if url_m else str(args["url"]).strip()
+        preview = clean_tool_output_preview(out_text)[:160]
+        refs.append({"type": "web", "title": url.split("//", 1)[-1][:100], "url": url, "detail": preview})
+    elif tool_name == "web_fetch_batch" and not is_tool_error_output(out_text):
+        for m in re.finditer(r"^\[OK via ([^\]]+)\]\s+(https?://\S+)", out_text or "", re.MULTILINE):
+            via, u = m.group(1).strip(), m.group(2).strip()
+            refs.append({"type": "web", "title": u.split("//", 1)[-1][:100], "url": u, "detail": f"Verified readable ({via})"})
+    elif tool_name == "document_search" and out_text and "No matching" not in out_text:
+        for m in re.finditer(r"^\[([^\]]+?)\s+·\s+chunk\s+\d+[^\]]*\]", out_text, re.MULTILINE):
+            src = m.group(1).strip()
+            refs.append({"type": "memory", "title": f"doc:{src}", "url": "", "detail": f"Retrieved chunk from {src}"})
+    elif tool_name == "github_analyze" and args.get("repo"):
+        repo = str(args["repo"]).strip()
+        m = re.match(r"^(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git|/.*)?$", repo)
+        url = f"https://github.com/{m.group(1)}/{m.group(2)}" if m else ""
+        first_line = (out_text or "").splitlines()[1:3] if "\n" in (out_text or "") else [out_text[:140]]
+        refs.append(
+            {
+                "type": "github",
+                "title": f"{m.group(1)}/{m.group(2)}" if m else repo,
+                "url": url,
+                "detail": " ".join(first_line)[:160],
+            }
+        )
+    elif tool_name == "workspace_read" and args.get("path"):
+        refs.append(
+            {
+                "type": "workspace",
+                "title": str(args["path"]),
+                "url": "",
+                "detail": f"Workspace file lines {args.get('start_line', 1)}-{args.get('end_line', 200)}",
+            }
+        )
+    elif tool_name == "memory_search" and out_text and "No matching" not in out_text:
+        for line in out_text.splitlines()[:5]:
+            if line.startswith("["):
+                refs.append({"type": "memory", "title": line.split("]", 1)[0].lstrip("["), "url": "", "detail": line.split("]", 1)[-1].strip()[:160]})
+    elif tool_name == "workspace_git" and args.get("action") == "clone" and args.get("repo_url"):
+        u = str(args["repo_url"]).strip()
+        refs.append({"type": "git", "title": u.rstrip("/").split("/")[-1] or u, "url": u, "detail": f"Cloned into workspace/{args.get('subpath', '.')}"})
+    elif tool_name == "workspace_git":
+        refs.append({"type": "git", "title": f"git {args.get('action', '')}", "url": "", "detail": f"workspace/{args.get('subpath', '.')}: {(out_text or '').splitlines()[0][:120] if out_text else ''}"})
+    return refs
+
+
+def dedupe_references(items: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Deduplicate references preserving insertion order."""
+    seen: set[tuple[str, str]] = set()
+    out: list[dict[str, str]] = []
+    for item in items:
+        key = (str(item.get("type", "")), str(item.get("url") or item.get("title") or ""))
+        if not key[1] or key in seen:
+            continue
+        seen.add(key)
+        out.append(
+            {
+                "type": str(item.get("type", "info")),
+                "title": str(item.get("title", "")),
+                "url": str(item.get("url", "")),
+                "detail": str(item.get("detail", "")),
+            }
+        )
+    return out

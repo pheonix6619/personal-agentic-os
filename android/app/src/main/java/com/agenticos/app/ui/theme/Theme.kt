@@ -51,7 +51,8 @@ val LocalAtelierColors = staticCompositionLocalOf {
 fun AtelierTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
     accentPreset: AccentPreset = AccentPreset.SAGE_EMERALD,
-    activePersonalityId: String = "friendly",
+    activePersonalityId: String = "jarvis",
+    activePersonalityAccentHex: String? = null,
     useDynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
@@ -61,7 +62,7 @@ fun AtelierTheme(
         ThemeMode.LIGHT -> false
     }
 
-    val harmonic = personalityHarmonicPalette(activePersonalityId, isDark)
+    val harmonic = personalityHarmonicPalette(activePersonalityId, isDark, activePersonalityAccentHex)
     val context = LocalContext.current
     val colorScheme = if (useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

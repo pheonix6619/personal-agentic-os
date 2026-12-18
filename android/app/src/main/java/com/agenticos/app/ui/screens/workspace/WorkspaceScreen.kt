@@ -3,6 +3,7 @@ package com.agenticos.app.ui.screens.workspace
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -35,17 +36,25 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -81,14 +90,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.ChatMessage
+import com.agenticos.app.domain.model.RequestLifecycleState
 import com.agenticos.app.domain.model.ThemeMode
+import kotlinx.coroutines.delay
 import com.agenticos.app.ui.components.AosAgentNarrationBar
+import com.agenticos.app.ui.components.AosAttachmentPickerSheet
 import com.agenticos.app.ui.components.AosComposerDock
 import com.agenticos.app.ui.components.AosDestructiveConfirmDialog
 import com.agenticos.app.ui.components.AosErrorBanner
 import com.agenticos.app.ui.components.AosInlineFilePill
 import com.agenticos.app.ui.components.AosRichMessageBody
 import com.agenticos.app.ui.components.AosSkeletonBlock
+import com.agenticos.app.ui.components.AosSourcesDetailSheet
 import com.agenticos.app.ui.components.AosSourcesRow
 import com.agenticos.app.ui.components.AosTopAppBar
 import com.agenticos.app.ui.components.FullscreenSlidesDialog
@@ -96,6 +109,7 @@ import com.agenticos.app.ui.components.FullscreenTableDialog
 import com.agenticos.app.ui.components.FullscreenVisualizerDialog
 import com.agenticos.app.ui.components.KernelMarkIcon
 import com.agenticos.app.ui.components.OnboardingTutorialDialog
+import com.agenticos.app.ui.components.PromptTreeSheet
 import com.agenticos.app.ui.components.rememberReducedMotion
 import com.agenticos.app.ui.components.triggerAosHaptic
 import com.agenticos.app.ui.screens.sheets.FilesBottomSheet
@@ -353,13 +367,12 @@ fun WorkspaceScreen(
             },
             bottomBar = {
                 val manualModel = if (state.selectedModelId == "auto") null else state.models.firstOrNull { it.modelId == state.selectedModelId }
-                val supportsVision = if (manualModel != null) manualModel.supportsVision else (state.models.isEmpty() || state.models.any { it.supportsVision && it.circuitState == "CLOSED" })
                 val supportsTools = if (manualModel != null) manualModel.supportsToolCalling else (state.models.isEmpty() || state.models.any { it.supportsToolCalling && it.circuitState == "CLOSED" })
 
                 AosComposerDock(
                     promptText = state.promptText,
-                    agentMode = state.agentMode,
-                    supportsVision = supportsVision,
+                    thinkingEnabled = state.thinkingEnabled,
+                    toolsEnabled = state.toolsEnabled,
                     supportsTools = supportsTools,
                     pendingImages = state.pendingImages,
                     quizAttachmentSummary = state.quizAttachmentSummary,
@@ -367,16 +380,9 @@ fun WorkspaceScreen(
                     isStreaming = state.isStreaming,
                     hapticsEnabled = hapticsEnabled,
                     onPromptChange = { onEvent(WorkspaceUiEvent.PromptChanged(it)) },
-                    onToggleAgentMode = { onEvent(WorkspaceUiEvent.ToggleAgentMode) },
-                    onCameraClick = { launchCamera() },
-                    onGalleryClick = {
-                        galleryPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    onAttachPdfClick = {
-                        pdfPicker.launch(arrayOf("application/pdf"))
-                    },
+                    onToggleThinking = { onEvent(WorkspaceUiEvent.ToggleThinking) },
+                    onToggleTools = { onEvent(WorkspaceUiEvent.ToggleTools) },
+                    onOpenAttachments = { onEvent(WorkspaceUiEvent.OpenAttachmentSheet(true)) },
                     onRemoveImage = { onEvent(WorkspaceUiEvent.RemovePendingImage(it)) },
                     onClearQuizAttachment = { onEvent(WorkspaceUiEvent.ClearQuizAttachment) },
                     onSend = { onEvent(WorkspaceUiEvent.SendPrompt) },
@@ -417,7 +423,7 @@ fun WorkspaceScreen(
                         },
                         label = {
                             Text(
-                                text = activePersona?.name ?: "Friendly",
+                                text = activePersona?.name ?: "J.A.R.V.I.S.",
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         },
@@ -588,6 +594,37 @@ fun WorkspaceScreen(
             onDismiss = { onEvent(WorkspaceUiEvent.CloseFullscreenSlides) },
         )
     }
+
+    if (state.showAttachmentSheet) {
+        val manualModel = if (state.selectedModelId == "auto") null else state.models.firstOrNull { it.modelId == state.selectedModelId }
+        val supportsVision = if (manualModel != null) manualModel.supportsVision else (state.models.isEmpty() || state.models.any { it.supportsVision && it.circuitState == "CLOSED" })
+        AosAttachmentPickerSheet(
+            supportsVision = supportsVision,
+            onPickRecentPhoto = { uri -> onEvent(WorkspaceUiEvent.AttachImages(listOf(uri))) },
+            onOpenGallery = {
+                galleryPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onOpenCamera = { launchCamera() },
+            onOpenPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
+            onDismiss = { onEvent(WorkspaceUiEvent.OpenAttachmentSheet(false)) },
+        )
+    }
+
+    state.activeSourcesSheet?.let { refs ->
+        AosSourcesDetailSheet(
+            references = refs,
+            onDismiss = { onEvent(WorkspaceUiEvent.CloseSourcesSheet) },
+        )
+    }
+
+    state.activePromptTreeSheet?.let { tree ->
+        PromptTreeSheet(
+            tree = tree,
+            onDismiss = { onEvent(WorkspaceUiEvent.ClosePromptTreeSheet) },
+        )
+    }
 }
 
 @Composable
@@ -658,7 +695,10 @@ private fun MessageStreamArea(
                 originalUserPrompt = prevUserPrompt,
                 isActiveStream = state.isStreaming && msg.status == "streaming",
                 isBusyStreaming = state.isStreaming,
+                requestLifecycle = state.requestLifecycle,
                 activeToolName = state.activeToolName,
+                editingMessageId = state.editingMessageId,
+                editingDraftText = state.editingDraftText,
                 selectedQuizOptionIds = state.selectedQuizSelections.keys,
                 hapticsEnabled = hapticsEnabled,
                 reducedMotion = reducedMotion,
@@ -674,13 +714,17 @@ private fun MessageRow(
     originalUserPrompt: String?,
     isActiveStream: Boolean,
     isBusyStreaming: Boolean,
+    requestLifecycle: RequestLifecycleState,
     activeToolName: String?,
+    editingMessageId: String?,
+    editingDraftText: String,
     selectedQuizOptionIds: Set<String>,
     hapticsEnabled: Boolean,
     reducedMotion: Boolean,
     onEvent: (WorkspaceUiEvent) -> Unit,
 ) {
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     val view = LocalView.current
 
     if (message.role == "user") {
@@ -703,7 +747,42 @@ private fun MessageRow(
                     }
                 }
             }
-            if (message.contentText.isNotBlank()) {
+            if (editingMessageId == message.id) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.5.dp, LocalAtelierColors.current.signal),
+                    modifier = Modifier.fillMaxWidth(0.92f),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = editingDraftText,
+                            onValueChange = { onEvent(WorkspaceUiEvent.EditDraftChanged(it)) },
+                            minLines = 2,
+                            maxLines = 6,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(onClick = { onEvent(WorkspaceUiEvent.CancelEditMessage) }) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = { onEvent(WorkspaceUiEvent.SubmitEditedMessage(message.id)) },
+                                enabled = editingDraftText.isNotBlank() && !isBusyStreaming,
+                            ) {
+                                Text("Save & Regenerate")
+                            }
+                        }
+                    }
+                }
+            } else if (message.contentText.isNotBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = RoundedCornerShape(18.dp),
@@ -717,6 +796,67 @@ private fun MessageRow(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (message.siblingCount > 1 && message.siblings.size > 1) {
+                        val sorted = message.siblings.sortedBy { it.branchIndex }
+                        val curPos = sorted.indexOfFirst { it.id == message.id }.coerceAtLeast(0)
+                        IconButton(
+                            onClick = {
+                                val prev = sorted[(curPos - 1 + sorted.size) % sorted.size]
+                                onEvent(WorkspaceUiEvent.SelectBranch(prev.id))
+                            },
+                            enabled = !isBusyStreaming,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous branch", modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            text = "${curPos + 1}/${sorted.size}",
+                            style = MonoTelemetryStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        IconButton(
+                            onClick = {
+                                val next = sorted[(curPos + 1) % sorted.size]
+                                onEvent(WorkspaceUiEvent.SelectBranch(next.id))
+                            },
+                            enabled = !isBusyStreaming,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Next branch", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    if (!isBusyStreaming) {
+                        IconButton(
+                            onClick = {
+                                view.triggerAosHaptic(hapticsEnabled)
+                                onEvent(WorkspaceUiEvent.StartEditMessage(message.id, message.contentText))
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Edit prompt",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                    AosCopyChipButton(
+                        defaultLabel = stringResource(R.string.action_copy),
+                        onCopy = {
+                            view.triggerAosHaptic(hapticsEnabled)
+                            runCatching {
+                                clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("prompt", message.contentText))
+                            }.onFailure {
+                                Toast.makeText(context, "Clipboard unavailable", Toast.LENGTH_SHORT).show()
+                            }.isSuccess
+                        },
+                    )
+                }
             }
         }
         return
@@ -727,6 +867,7 @@ private fun MessageRow(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val effectiveLifecycle = if (isActiveStream) requestLifecycle else RequestLifecycleState.COMPLETED
         AosAgentNarrationBar(
             isStreaming = isActiveStream,
             activeToolName = if (isActiveStream) activeToolName else null,
@@ -734,6 +875,7 @@ private fun MessageRow(
             toolRuns = message.toolRuns,
             recalledMemories = message.recalledMemories,
             reducedMotion = reducedMotion,
+            requestLifecycle = effectiveLifecycle,
         )
 
         if (message.contentText.isNotBlank()) {
@@ -760,7 +902,7 @@ private fun MessageRow(
                     onEvent(WorkspaceUiEvent.SubmitStructuredPrompt(prompt, onErr))
                 },
             )
-            if (isActiveStream) {
+            if (isActiveStream && effectiveLifecycle == RequestLifecycleState.RESPONDING) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -772,13 +914,13 @@ private fun MessageRow(
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
-                        text = "Streaming response…",
+                        text = "Responding…",
                         style = MonoTelemetryStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-        } else if (isActiveStream) {
+        } else if (isActiveStream && effectiveLifecycle == RequestLifecycleState.PREPARING && activeToolName.isNullOrBlank() && message.thinkingText.isBlank()) {
             val semantic = LocalAtelierColors.current
             Surface(
                 color = semantic.codeWell,
@@ -800,11 +942,7 @@ private fun MessageRow(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (message.thinkingText.isNotBlank()) {
-                                "Thinking through response…"
-                            } else {
-                                "Generating response…"
-                            },
+                            text = "Preparing response…",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -829,43 +967,63 @@ private fun MessageRow(
             )
         }
 
-        AosSourcesRow(references = message.references)
+        AosSourcesRow(
+            references = message.references,
+            onOpenSourcesSheet = { refs -> onEvent(WorkspaceUiEvent.OpenSourcesSheet(refs)) },
+        )
 
         if (!isActiveStream && (message.contentText.isNotBlank() || message.status == "failed" || message.status == "cancelled" || message.status == "partial_interrupted")) {
             val timingLabel = formatResponseTimingLabel(message.timing)
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!message.modelId.isNullOrBlank()) {
-                    Text(
-                        text = message.modelId.substringAfterLast("/"),
-                        style = MonoTelemetryStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (timingLabel != null) {
-                    Text(
-                        text = "time : $timingLabel",
-                        style = MonoTelemetryStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-                if (message.contentText.isNotBlank()) {
-                    TextButton(
-                        onClick = {
-                            view.triggerAosHaptic(hapticsEnabled)
-                            clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("reply", message.contentText))
-                        },
-                        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
-                    ) {
-                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Text(" ${stringResource(R.string.action_copy)}")
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.weight(1f, fill = false),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!message.modelId.isNullOrBlank()) {
+                        Text(
+                            text = message.modelId.substringAfterLast("/"),
+                            style = MonoTelemetryStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (timingLabel != null) {
+                        Text(
+                            text = "time : $timingLabel",
+                            style = MonoTelemetryStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    if (message.contentText.isNotBlank()) {
+                        AosCopyChipButton(
+                            defaultLabel = stringResource(R.string.action_copy),
+                            onCopy = {
+                                view.triggerAosHaptic(hapticsEnabled)
+                                runCatching {
+                                    clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("reply", message.contentText))
+                                }.onFailure {
+                                    Toast.makeText(context, "Clipboard unavailable", Toast.LENGTH_SHORT).show()
+                                }.isSuccess
+                            },
+                        )
+                    }
+                    message.promptTree?.let { tree ->
+                        TextButton(
+                            onClick = { onEvent(WorkspaceUiEvent.OpenPromptTreeSheet(tree)) },
+                            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                        ) {
+                            Icon(Icons.Outlined.AccountTree, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Text(" Tree")
+                        }
                     }
                 }
                 if (message.status == "failed" || message.status == "cancelled" || message.status == "partial_interrupted") {
@@ -879,5 +1037,32 @@ private fun MessageRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AosCopyChipButton(
+    defaultLabel: String,
+    onCopy: () -> Boolean,
+) {
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800L)
+            copied = false
+        }
+    }
+    TextButton(
+        onClick = {
+            if (onCopy()) copied = true
+        },
+        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+    ) {
+        Icon(
+            imageVector = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+            contentDescription = defaultLabel,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(" ${if (copied) "Copied" else defaultLabel}")
     }
 }

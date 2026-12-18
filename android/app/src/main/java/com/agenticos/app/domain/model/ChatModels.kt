@@ -57,15 +57,19 @@ data class DeliverableFile(
     val expiresAt: String? = null,
 )
 
-/** Explicit request execution states to prevent endless loading and mode-switch races. */
+/** Explicit mutually-exclusive request execution states to prevent overlapping loaders and mode-switch races. */
 enum class RequestLifecycleState {
     IDLE,
-    PENDING,
-    PROCESSING,
-    STREAMING,
+    PREPARING,
+    THINKING,
+    TOOL_EXECUTION,
+    RESPONDING,
     COMPLETED,
     CANCELLED,
-    FAILED,
+    FAILED;
+
+    fun isActive(): Boolean =
+        this == PREPARING || this == THINKING || this == TOOL_EXECUTION || this == RESPONDING
 }
 
 /** Real measured timings returned by backend or measured wall-clock client span. */
@@ -162,6 +166,36 @@ data class VisualSlideNode(
     val detail: String = "",
 )
 
+data class VisualArrayCell(
+    val value: String,
+    val index: Int,
+    val state: String = "idle", // idle | active | comparing | swapped | done | locked
+)
+
+data class VisualArrayPointer(
+    val name: String,
+    val index: Int,
+    val colorRole: String = "signal",
+)
+
+data class VisualGridCell(
+    val value: String,
+    val state: String = "idle",
+)
+
+data class VisualGridTrace(
+    val rowHeaders: List<String> = emptyList(),
+    val colHeaders: List<String> = emptyList(),
+    val rows: List<List<VisualGridCell>> = emptyList(),
+)
+
+data class VisualSlideEdge(
+    val from: String,
+    val to: String,
+    val label: String = "",
+    val active: Boolean = false,
+)
+
 data class VisualSlideItem(
     val stepNo: Int,
     val title: String,
@@ -169,12 +203,29 @@ data class VisualSlideItem(
     val codeLine: String = "",
     val highlightBadge: String = "",
     val nodes: List<VisualSlideNode> = emptyList(),
+    val array: List<VisualArrayCell> = emptyList(),
+    val pointers: List<VisualArrayPointer> = emptyList(),
+    val grid: VisualGridTrace? = null,
+    val edges: List<VisualSlideEdge> = emptyList(),
 )
 
 data class SlidesVisualizerBlock(
     val id: String,
     val title: String,
     val slides: List<VisualSlideItem>,
+)
+
+data class ChartSeries(
+    val name: String,
+    val values: List<Double>,
+)
+
+data class ChartBlock(
+    val id: String,
+    val type: String, // bar | line | pie | donut
+    val title: String,
+    val labels: List<String>,
+    val series: List<ChartSeries>,
 )
 
 /** Pending Tier-3 HITL tool confirmation payload. */
@@ -204,6 +255,10 @@ data class ChatMessage(
     val artifacts: List<DeliverableFile> = emptyList(),
     val timing: ResponseTiming? = null,
     val requestMode: String? = null,
+    val branchIndex: Int = 0,
+    val siblingCount: Int = 1,
+    val siblings: List<PromptBranchSibling> = emptyList(),
+    val promptTree: PromptTree? = null,
     val createdAt: String = "",
 )
 
@@ -213,6 +268,7 @@ sealed interface SseStreamEvent {
         val userMessageId: String,
         val conversationTitle: String,
         val recalled: List<RecalledMemoryChip>,
+        val promptTree: PromptTree? = null,
     ) : SseStreamEvent
 
     data class Meta(
@@ -227,6 +283,13 @@ sealed interface SseStreamEvent {
     data class TokenDelta(val text: String) : SseStreamEvent
     data class ToolStarted(val stepNo: Int, val toolName: String, val tier: Int) : SseStreamEvent
     data class ToolFinished(val run: ToolRun) : SseStreamEvent
+    data class TaskProgress(
+        val step: Int,
+        val maxSteps: Int,
+        val completed: Int,
+        val failed: Int,
+        val pending: Int,
+    ) : SseStreamEvent
     data class ArtifactCreated(val file: DeliverableFile) : SseStreamEvent
     data class ReferencesUpdated(val items: List<SourceReference>) : SseStreamEvent
     data class ApprovalRequired(val approval: PendingApproval) : SseStreamEvent

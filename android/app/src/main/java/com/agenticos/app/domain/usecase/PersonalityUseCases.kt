@@ -33,4 +33,10 @@ class PersonalityManagerUseCase @Inject constructor(
     suspend fun resetStyle() = repo.resetStyle()
     suspend fun exportJson(): String = repo.exportJson()
     suspend fun importJson(rawJson: String): LocalPersonalityConfig = repo.importJson(rawJson)
+    suspend fun syncFromRemote() = repo.syncFromRemote()
+    suspend fun resolveEvolution(personaId: String, logId: String, approve: Boolean) =
+        repo.resolveEvolution(personaId, logId, approve)
+
+    suspend fun rollbackEvolution(personaId: String, logId: String? = null) =
+        repo.rollbackEvolution(personaId, logId)
 }

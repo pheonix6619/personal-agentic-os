@@ -29,9 +29,12 @@ class StartTaskBody(BaseModel):
     goal: str = Field(min_length=1, max_length=16000)
     max_steps: int = Field(default=10, ge=1, le=20)
     selected_model: str | None = Field(default=None, max_length=120)
+    persona_id: str | None = Field(default=None, max_length=64)
     personality_name: str | None = Field(default=None, max_length=80)
     personality_instructions: str | None = Field(default=None, max_length=4000)
     custom_instructions: str | None = Field(default=None, max_length=4000)
+    enable_tools: bool = True
+    enable_thinking: bool = True
 
 
 class ApprovalDecisionBody(BaseModel):
@@ -52,9 +55,12 @@ async def _stream_agent_generator(
     task_id: str,
     user_id: str,
     conv_id: str,
+    persona_id: str | None = None,
     personality_name: str | None = None,
     personality_instructions: str | None = None,
     custom_instructions: str | None = None,
+    enable_tools: bool = True,
+    enable_thinking: bool = True,
 ) -> StreamingResponse:
     http_client = request.app.state.http_client
 
@@ -67,9 +73,12 @@ async def _stream_agent_generator(
             user_id=user_id,
             conversation_id=conv_id,
             is_disconnected_cb=request.is_disconnected,
+            persona_id=persona_id,
             personality_name=personality_name,
             personality_instructions=personality_instructions,
             custom_instructions=custom_instructions,
+            enable_tools=enable_tools,
+            enable_thinking=enable_thinking,
         ).__aiter__()
         next_task = asyncio.create_task(upstream_iter.__anext__())
         try:
@@ -161,9 +170,12 @@ async def start_task_stream(
         task_id,
         user.user_id,
         body.conversation_id,
+        persona_id=body.persona_id,
         personality_name=body.personality_name,
         personality_instructions=body.personality_instructions,
         custom_instructions=body.custom_instructions,
+        enable_tools=body.enable_tools,
+        enable_thinking=body.enable_thinking,
     )
 
 
