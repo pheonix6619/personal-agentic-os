@@ -19,14 +19,14 @@ test.describe('Personal Agentic OS Web PWA E2E', () => {
     await page.locator('form button[type="submit"]').click();
 
     await expect(page.getByRole('textbox', { name: /message input/i })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'Think' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Tools' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Think', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tools', exact: true })).toBeVisible();
 
     // Open Clip menu and verify Gallery, Camera, and PDF / Document options
     await page.getByRole('button', { name: /attach photo, camera, or pdf/i }).click();
-    await expect(page.getByRole('button', { name: 'Photo Gallery' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Camera' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'PDF / Document' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Photo Gallery', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Camera', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'PDF / Document', exact: true })).toBeVisible();
 
     // Open Personas modal and confirm persistence selection
     await page.getByTitle(/select persistent active persona/i).click();

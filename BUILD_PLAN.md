@@ -228,3 +228,9 @@ Developer / Agent Edit
 - Single-command local verification script (`scripts/verify_local.sh`) orchestrates Stage 0 cleanly before pushing.
 - GitHub Actions runs Stages 1–3 automatically on every PR/release tag, storing test reports, APK artifacts, and Strix SARIF output.
 - Zero deployments occur when `pytest`, `vitest`/`Playwright`, `testDebugUnitTest`, or `strix` exits non-zero.
+
+---
+
+## Scheduled for Next Update Round (Post-`v1.9.0` Baseline)
+- **Outbound LLM Request Pacing / Rate Limiter (`1.5s–2.0s` min spacing):**
+  - Add a global async request pacer (`>= 1.65s` / randomized `1.5s–2.0s` interval lock, keeping bursts safely below `40 RPM`) in front of NVIDIA NIM upstream calls — both inside `backend/app/gateway.py` (for concurrent user chats + background latency probes) and as a lightweight OpenAI-compatible local throttle proxy (`LLM_API_BASE`) for multi-agent Strix runs so `HTTP 429 Too Many Requests` retries drop to ~`0`.
