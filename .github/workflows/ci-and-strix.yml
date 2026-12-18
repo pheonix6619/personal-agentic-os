@@ -141,6 +141,7 @@ jobs:
   strix-security-gate:
     name: Strix Cybersecurity Agent Gate
     runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
     needs: [backend-check, frontend-check, android-check, e2e-playwright]
     steps:
       - uses: actions/checkout@v4

@@ -1,8 +1,17 @@
 """Model registry, latency ranking, and health probe endpoints."""
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Request
 
 from ..config import Settings, get_settings
+from ..gateway import (
+    UserNimQuotaExceeded,
+    get_user_nim_quota_status,
+    quota_exceeded_response,
+    release_user_nim_turn,
+    reserve_user_nim_turn,
+)
 from ..models_registry import (
     list_ranked_models,
     load_verified_catalog_report,
@@ -27,6 +36,7 @@ async def get_models_health(
     return {
         "routing_mode": "auto_fastest_pinned",
         "rpm_last_60s": rpm,
+        "quota": get_user_nim_quota_status(user.user_id, settings),
         "models": [
             {
                 "rank": idx + 1,
@@ -57,8 +67,12 @@ async def trigger_single_probe(
     request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
-) -> dict:
+) -> Any:
     """Run a single RPM-safe 1-token latency probe on the stalest model using the caller's own API key."""
+    try:
+        reserve_user_nim_turn(user.user_id, settings, reserve_active=False)
+    except UserNimQuotaExceeded as exc:
+        return quota_exceeded_response(exc)
     client = request.app.state.http_client
     api_key, _ = await resolve_user_nvidia_api_key(settings, user.user_id)
     result = await probe_next_stale_model(settings, client, api_key=api_key, user_id=user.user_id)
@@ -87,16 +101,32 @@ async def trigger_full_probe_sweep(
     request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
-) -> dict:
+) -> Any:
     """Ping all verified free-tier candidate models strictly using the caller's API key."""
-    client = request.app.state.http_client
-    api_key, _ = await resolve_user_nvidia_api_key(settings, user.user_id)
-    report = await probe_all_working_models(settings, client, api_key=api_key, user_id=user.user_id)
-    ranked = await list_ranked_models(settings, user_id=user.user_id)
-    return {
-        "report": report,
-        "models_count": len(ranked),
-    }
+    try:
+        reserve_user_nim_turn(user.user_id, settings, reserve_active=True)
+    except UserNimQuotaExceeded as exc:
+        return quota_exceeded_response(exc)
+    try:
+        client = request.app.state.http_client
+        api_key, _ = await resolve_user_nvidia_api_key(settings, user.user_id)
+        report = await probe_all_working_models(settings, client, api_key=api_key, user_id=user.user_id)
+        ranked = await list_ranked_models(settings, user_id=user.user_id)
+        return {
+            "report": report,
+            "models_count": len(ranked),
+        }
+    finally:
+        release_user_nim_turn(user.user_id)
+
+
+@router.get("/quota")
+async def get_models_quota(
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Return current user's rolling 60-second NVIDIA NIM quota & cooldown telemetry."""
+    return get_user_nim_quota_status(user.user_id, settings)
 
 
 @router.get("/catalog-report")

@@ -44,6 +44,10 @@
   let activeConv = $state(null);
   let messages = $state([]);
   let models = $state([]);
+  let nimQuota = $state(null);
+  let rateLimitCountdownSec = $state(0);
+  let rateLimitMessage = $state('');
+  let rateLimitTimer = null;
   let selectedModel = $state('auto');
   let modelsModalOpen = $state(false);
   let probingModel = $state(false);
@@ -454,10 +458,31 @@
     await loadMemories();
   }
 
+  function startRateLimitCooldown(seconds, message) {
+    const cleanSec = Math.max(1, Math.min(120, Math.ceil(Number(seconds) || 2)));
+    if (rateLimitTimer) {
+      clearInterval(rateLimitTimer);
+      rateLimitTimer = null;
+    }
+    rateLimitCountdownSec = cleanSec;
+    rateLimitMessage = message || `Cooling down to stay under NVIDIA NIM limits.`;
+    rateLimitTimer = setInterval(() => {
+      if (rateLimitCountdownSec <= 1) {
+        rateLimitCountdownSec = 0;
+        rateLimitMessage = '';
+        clearInterval(rateLimitTimer);
+        rateLimitTimer = null;
+      } else {
+        rateLimitCountdownSec -= 1;
+      }
+    }, 1000);
+  }
+
   async function loadModels() {
     try {
       const res = await apiFetch('/api/models/health');
       models = res.models || [];
+      nimQuota = res.quota || null;
     } catch {
       // keep existing
     }
@@ -1278,7 +1303,7 @@
   }
 
   async function sendMessage() {
-    if (streaming || uploadingImage) return;
+    if (streaming || uploadingImage || rateLimitCountdownSec > 0) return;
     const text = promptText.trim();
     const atts = [...pendingImages];
     if (!text && atts.length === 0) return;
@@ -1404,6 +1429,16 @@
       const lastIdx = messages.length > 0 ? messages.length - 1 : null;
       if (err.name === 'AbortError') {
         showErrorPopup('Generation Stopped', 'Partial response saved. Tap Resend to regenerate.', lastIdx);
+      } else if (err.status === 429) {
+        if (!promptText.trim() && text) {
+          promptText = text;
+        }
+        startRateLimitCooldown(err.retryAfterSeconds || 2, err.message);
+        showErrorPopup(
+          'Rate Limit Protection Active',
+          err.message || `Slow down briefly to protect NVIDIA NIM rate limits. Retry in ${err.retryAfterSeconds || 2}s.`,
+          lastIdx
+        );
       } else {
         showErrorPopup('Stream Interrupted', err.message || 'Connection interrupted. Conversation preserved.', lastIdx);
       }
@@ -2864,6 +2899,9 @@
           {modelSupportsTools}
           activePersonaLabel={activePersonaEntry?.name || 'Persona'}
           {blockedPendingImages}
+          {rateLimitCountdownSec}
+          {rateLimitMessage}
+          {nimQuota}
           onToggleThinking={toggleThinking}
           onToggleTools={toggleTools}
           onOpenPersonas={() => (personasModalOpen = true)}

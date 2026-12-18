@@ -2085,3 +2085,118 @@ async def test_bwrap_hardening_avoids_host_proc_dev_exposure(tmp_path: Path, mon
     assert "--tmpfs" in captured_cmd
 
 
+@pytest.mark.asyncio
+async def test_user_nim_rate_limit_cooldown_concurrency_and_rpm_cap(tmp_path: Path) -> None:
+    from app.gateway import (
+        UserNimQuotaExceeded,
+        acquire_nim_rate_slot,
+        get_user_nim_quota_status,
+        quota_exceeded_response,
+        release_user_nim_turn,
+        reserve_user_nim_turn,
+        reset_user_nim_quotas,
+    )
+
+    reset_user_nim_quotas()
+    cfg = Settings(
+        environment="production",
+        data_dir=tmp_path,
+        db_path=tmp_path / "q.db",
+        uploads_dir=tmp_path / "u",
+        workspace_dir=tmp_path / "w",
+        secret_key="test-secret-key-at-least-32-bytes-long!!",
+        nim_min_request_interval_s=0.0,
+        user_nim_max_rpm=3,
+        user_nim_min_cooldown_s=1.5,
+        user_nim_max_concurrent_turns=1,
+    )
+
+    # 1. Active concurrent turn guard per user (while user_b remains independent)
+    reserve_user_nim_turn("user_a", cfg)
+    with pytest.raises(UserNimQuotaExceeded) as conc_exc:
+        reserve_user_nim_turn("user_a", cfg)
+    assert conc_exc.value.code == "USER_NIM_CONCURRENT_LIMIT"
+    resp = quota_exceeded_response(conc_exc.value)
+    assert resp.status_code == 429
+    assert int(resp.headers["Retry-After"]) >= 1
+
+    reserve_user_nim_turn("user_b", cfg)
+    release_user_nim_turn("user_b")
+
+    # 2. Release active turn -> immediate rapid turn triggers per-user cooldown
+    release_user_nim_turn("user_a")
+    with pytest.raises(UserNimQuotaExceeded) as cd_exc:
+        reserve_user_nim_turn("user_a", cfg)
+    assert cd_exc.value.code == "USER_NIM_COOLDOWN"
+
+    # 3. Recording 3 outbound NIM calls reaches user_nim_max_rpm=3 and blocks 4th request
+    for _ in range(3):
+        await acquire_nim_rate_slot(cfg, user_id="user_a", force_in_test=True)
+    snap = get_user_nim_quota_status("user_a", cfg)
+    assert snap["rpm_used"] == 3
+    assert snap["rpm_limit"] == 3
+    assert snap["remaining"] == 0
+
+    with pytest.raises(UserNimQuotaExceeded) as rpm_exc:
+        reserve_user_nim_turn("user_a", cfg, check_cooldown=False)
+    assert rpm_exc.value.code == "USER_NIM_RATE_LIMIT"
+    assert rpm_exc.value.retry_after_seconds >= 1
+
+    # 4. /api/models/quota endpoint returns quota snapshot
+    app = create_app(make_test_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            boot = await client.post("/api/auth/bootstrap", json={"username": "owner", "password": "StrongPassword123!"})
+            assert boot.status_code == 201
+            q_resp = await client.get("/api/models/quota")
+            assert q_resp.status_code == 200
+            assert "rpm_used" in q_resp.json()
+            assert "rpm_limit" in q_resp.json()
+    reset_user_nim_quotas()
+
+
+@pytest.mark.asyncio
+async def test_inline_xml_tool_call_parsing_and_stream_suppression(tmp_path: Path) -> None:
+    from app.gateway import _ToolCallTagFilter, extract_inline_tool_calls
+
+    sample_xml = (
+        "Checking Paytm now...\n"
+        "<tool_call>web_fetch<arg_key>url</arg_key>"
+        "<arg_value>https://tickets.paytm.com/bus/pune-to-hyderabad-booking</arg_value>"
+        "<arg_key>max_chars</arg_key><arg_value>6000</arg_value></tool_call>"
+    )
+    calls, cleaned = extract_inline_tool_calls(sample_xml)
+    assert len(calls) == 1
+    assert calls[0]["function"]["name"] == "web_fetch"
+    assert json.loads(calls[0]["function"]["arguments"]) == {
+        "url": "https://tickets.paytm.com/bus/pune-to-hyderabad-booking",
+        "max_chars": 6000,
+    }
+    assert cleaned == "Checking Paytm now..."
+    assert "<tool_call" not in cleaned
+
+    json_calls, json_cleaned = extract_inline_tool_calls(
+        '<tool_call>{"name": "web_search", "arguments": {"query": "pune hyderabad sleeper"}}</tool_call>'
+    )
+    assert len(json_calls) == 1
+    assert json_calls[0]["function"]["name"] == "web_search"
+    assert json_cleaned == ""
+
+    # Chunk-split streaming filter must withhold <tool_call> across arbitrary chunk boundaries
+    filt = _ToolCallTagFilter()
+    chunks = [
+        "Looking up buses",
+        "<too",
+        "l_call>web_fetch<arg_key>url</arg_key><arg_value>https://example.org</arg_value>",
+        "</tool_ca",
+        "ll>Done.",
+    ]
+    visible = "".join(filt.feed(c) for c in chunks) + filt.flush()
+    assert visible == "Looking up busesDone."
+    assert len(filt.captured_calls) == 1
+    assert filt.captured_calls[0]["function"]["name"] == "web_fetch"
+
+
+
+

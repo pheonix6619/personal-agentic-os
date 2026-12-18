@@ -7,7 +7,7 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -15,7 +15,13 @@ from ..config import Settings, get_settings
 from ..context_manager import assemble_context
 from ..db import get_db
 from ..doc_digest import distill_image_to_markdown, find_existing_digest_for_attachment
-from ..gateway import stream_nim_chat
+from ..gateway import (
+    UserNimQuotaExceeded,
+    quota_exceeded_response,
+    release_user_nim_turn,
+    reserve_user_nim_turn,
+    stream_nim_chat,
+)
 from ..memory import (
     _needs_core_profile,
     extract_and_store_memories_async,
@@ -407,7 +413,7 @@ async def stream_message(
     request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
-) -> StreamingResponse:
+) -> Response:
     """Persist user message + attachments and stream NVIDIA NIM response via SSE."""
     if not body.content.strip() and not body.attachment_ids and not body.replace_assistant_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message text or image required")
@@ -418,6 +424,11 @@ async def stream_message(
             detail=f"Maximum {settings.max_images_per_message} images per message",
         )
 
+    try:
+        reserve_user_nim_turn(user.user_id, settings)
+    except UserNimQuotaExceeded as exc:
+        return quota_exceeded_response(exc)
+
     req_started_at = time.monotonic()
 
     async with get_db(settings.db_path) as conn:
@@ -427,6 +438,7 @@ async def stream_message(
         ) as cur:
             conv = await cur.fetchone()
         if not conv:
+            release_user_nim_turn(user.user_id)
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
         # Validate attachment ownership before mutating history.
@@ -436,6 +448,7 @@ async def stream_message(
                 (att_id, user.user_id),
             ) as cur:
                 if not await cur.fetchone():
+                    release_user_nim_turn(user.user_id)
                     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Attachment {att_id} not found")
 
         now_dt = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
@@ -452,6 +465,7 @@ async def stream_message(
             ) as cur:
                 target_asst = await cur.fetchone()
             if not target_asst:
+                release_user_nim_turn(user.user_id)
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target assistant message not found")
 
             async with conn.execute(
@@ -881,6 +895,7 @@ async def stream_message(
                 {"code": "STREAM_INTERNAL_ERROR", "message": f"Stream interrupted: {exc}", "retryable": True},
             )
         finally:
+            release_user_nim_turn(user.user_id)
             if not next_task.done():
                 next_task.cancel()
                 try:

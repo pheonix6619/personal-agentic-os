@@ -14,6 +14,9 @@
     attachMenuOpen = $bindable(false),
     activePersonaLabel = 'J.A.R.V.I.S.',
     blockedPendingImages = false,
+    rateLimitCountdownSec = 0,
+    rateLimitMessage = '',
+    nimQuota = null,
     onToggleThinking = () => {},
     onToggleTools = () => {},
     onOpenPersonas = () => {},
@@ -201,6 +204,19 @@
       </div>
     </div>
 
+    {#if rateLimitCountdownSec > 0}
+      <div class="rounded-xl border border-[var(--aos-warn)]/40 bg-[var(--aos-warn-soft)] px-3 py-1.5 text-[11px] text-[var(--aos-warn)] flex items-center justify-between gap-2">
+        <span>{rateLimitMessage || 'NVIDIA NIM rate-limit guard active.'}</span>
+        <span class="font-semibold aos-tabular shrink-0">Retry in {rateLimitCountdownSec}s</span>
+      </div>
+    {:else if nimQuota && nimQuota.rpm_used > 0}
+      <div class="flex justify-end">
+        <span class="text-[10px] text-[var(--aos-muted)] aos-tabular">
+          NIM quota {nimQuota.rpm_used}/{nimQuota.rpm_limit} rpm
+        </span>
+      </div>
+    {/if}
+
     {#if blockedPendingImages}
       <div class="rounded-xl border border-[var(--aos-warn)]/40 bg-[var(--aos-warn-soft)] px-3 py-1.5 text-[11px] text-[var(--aos-warn)]">
         Selected model does not support images. Switch to Auto / a Vision model or remove attached image(s).
@@ -235,11 +251,11 @@
       {:else}
         <button
           type="button"
-          disabled={uploadingAttachment || blockedPendingImages}
+          disabled={uploadingAttachment || blockedPendingImages || rateLimitCountdownSec > 0}
           onclick={onSend}
-          class="shrink-0 h-10 rounded-xl bg-[var(--aos-accent)] hover:bg-[var(--aos-accent-hover)] disabled:opacity-50 text-[var(--aos-accent-contrast)] px-4 text-xs font-medium transition-colors"
+          class="shrink-0 h-10 rounded-xl bg-[var(--aos-accent)] hover:bg-[var(--aos-accent-hover)] disabled:opacity-50 text-[var(--aos-accent-contrast)] px-4 text-xs font-medium transition-colors aos-tabular"
         >
-          Send
+          {rateLimitCountdownSec > 0 ? `Wait ${rateLimitCountdownSec}s` : 'Send'}
         </button>
       {/if}
     </div>

@@ -7,13 +7,19 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..agent import _record_step, _save_task_checkpoint, run_agent_task
 from ..config import Settings, get_settings
 from ..db import get_db
+from ..gateway import (
+    UserNimQuotaExceeded,
+    quota_exceeded_response,
+    release_user_nim_turn,
+    reserve_user_nim_turn,
+)
 from ..policy import TIER_CONFIRM, resolve_approval_request
 from ..security import AuthenticatedUser, get_current_user, limiter, utc_now_iso
 from ..tools import ToolContext, execute_tool, user_workspace_root
@@ -101,6 +107,7 @@ async def _stream_agent_generator(
                 {"code": "AGENT_STREAM_ERROR", "message": f"Agent stream failed: {exc}", "retryable": True},
             )
         finally:
+            release_user_nim_turn(user_id)
             if not next_task.done():
                 next_task.cancel()
                 try:
@@ -122,8 +129,13 @@ async def start_task_stream(
     request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
-) -> StreamingResponse:
+) -> Response:
     """Create a durable agent task, persist user goal message, and stream execution via SSE."""
+    try:
+        reserve_user_nim_turn(user.user_id, settings)
+    except UserNimQuotaExceeded as exc:
+        return quota_exceeded_response(exc)
+
     async with get_db(settings.db_path) as conn:
         async with conn.execute(
             "SELECT * FROM conversations WHERE id = ? AND user_id = ?",
@@ -131,6 +143,7 @@ async def start_task_stream(
         ) as cur:
             conv = await cur.fetchone()
         if not conv:
+            release_user_nim_turn(user.user_id)
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
         task_id = str(uuid.uuid4())
@@ -186,8 +199,13 @@ async def approve_and_resume_task(
     request: Request,
     user: AuthenticatedUser = Depends(get_current_user),
     settings: Settings = Depends(get_settings),
-) -> StreamingResponse:
+) -> Response:
     """Verify HMAC HITL approval decision, execute/deny pending tool, and resume task SSE stream."""
+    try:
+        reserve_user_nim_turn(user.user_id, settings, check_cooldown=False)
+    except UserNimQuotaExceeded as exc:
+        return quota_exceeded_response(exc)
+
     try:
         resolved = await resolve_approval_request(
             settings=settings,
@@ -197,14 +215,17 @@ async def approve_and_resume_task(
             approve=body.approve,
         )
     except PermissionError as exc:
+        release_user_nim_turn(user.user_id)
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
+        release_user_nim_turn(user.user_id)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     async with get_db(settings.db_path) as conn:
         async with conn.execute("SELECT * FROM tasks WHERE id = ? AND user_id = ?", (task_id, user.user_id)) as cur:
             task_row = await cur.fetchone()
     if not task_row:
+        release_user_nim_turn(user.user_id)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
 
     agent_messages: list[dict[str, Any]] = json.loads(task_row["messages_snapshot_json"] or "[]")

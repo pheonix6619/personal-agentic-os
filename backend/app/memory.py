@@ -388,6 +388,9 @@ async def extract_and_store_memories_async(
                 f"{ctx_section}\nLatest message: {user_text[:1200]}"
             )
             try:
+                from .gateway import acquire_nim_rate_slot
+
+                await acquire_nim_rate_slot(settings, user_id=user_id)
                 resp = await client.post(
                     f"{settings.nvidia_base_url.rstrip('/')}/chat/completions",
                     headers={

@@ -2,15 +2,19 @@
 
 import asyncio
 import json
+import math
 import random
+import re
 import time
 import uuid
 import weakref
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 import httpx
+from fastapi.responses import JSONResponse
 from httpx_sse import aconnect_sse
 
 from .config import Settings
@@ -40,13 +44,168 @@ from .tools import (
 
 _nim_rate_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 _last_nim_request_ts: float = 0.0
+_user_nim_calls: dict[str, deque[float]] = {}
+_user_nim_last_turn: dict[str, float] = {}
+_user_nim_active_turns: dict[str, int] = {}
 
 
-async def acquire_nim_rate_slot(settings: Settings) -> None:
-    """Enforce minimum spacing (1.5s-2.0s default) between outbound NVIDIA NIM requests."""
+class UserNimQuotaExceeded(Exception):
+    """Raised before hitting upstream NVIDIA NIM when a user exceeds safe cooldown/RPM/concurrency."""
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        retry_after_seconds: int,
+        rpm_used: int,
+        rpm_limit: int,
+        code: str = "USER_NIM_RATE_LIMIT",
+    ) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        self.rpm_used = rpm_used
+        self.rpm_limit = rpm_limit
+        self.code = code
+
+
+def quota_exceeded_response(exc: UserNimQuotaExceeded) -> JSONResponse:
+    """Build a standard HTTP 429 response with Retry-After header and quota metadata."""
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": exc.detail,
+            "code": exc.code,
+            "retry_after_seconds": exc.retry_after_seconds,
+            "rpm_used": exc.rpm_used,
+            "rpm_limit": exc.rpm_limit,
+        },
+        headers={"Retry-After": str(exc.retry_after_seconds)},
+    )
+
+
+def _prune_user_calls(user_id: str, now: float) -> deque[float]:
+    dq = _user_nim_calls.get(user_id)
+    if dq is None:
+        dq = deque()
+        _user_nim_calls[user_id] = dq
+    cutoff = now - 60.0
+    while dq and dq[0] < cutoff:
+        dq.popleft()
+    return dq
+
+
+def reset_user_nim_quotas() -> None:
+    """Reset in-memory per-user NIM quota counters (used by tests)."""
+    _user_nim_calls.clear()
+    _user_nim_last_turn.clear()
+    _user_nim_active_turns.clear()
+
+
+def get_user_nim_quota_status(user_id: str, settings: Settings) -> dict[str, Any]:
+    """Return live rolling 60-second NIM quota usage & cooldown state for a user."""
+    now = time.monotonic()
+    dq = _prune_user_calls(user_id, now)
+    max_rpm = max(1, int(getattr(settings, "user_nim_max_rpm", 24)))
+    cooldown_s = max(0.0, float(getattr(settings, "user_nim_min_cooldown_s", 1.75)))
+    last_turn = _user_nim_last_turn.get(user_id, 0.0)
+    cooldown_left = max(0.0, round(cooldown_s - (now - last_turn), 2)) if last_turn > 0.0 else 0.0
+    active = max(0, int(_user_nim_active_turns.get(user_id, 0)))
+    return {
+        "rpm_used": len(dq),
+        "rpm_limit": max_rpm,
+        "remaining": max(0, max_rpm - len(dq)),
+        "active_turns": active,
+        "cooldown_remaining_s": cooldown_left,
+    }
+
+
+def reserve_user_nim_turn(
+    user_id: str,
+    settings: Settings,
+    *,
+    reserve_active: bool = True,
+    check_cooldown: bool = True,
+    force_in_test: bool = False,
+) -> None:
+    """Enforce per-user concurrency, turn cooldown, and 60s rolling RPM cap before upstream NIM calls."""
+    if not user_id:
+        return
+    if settings.environment.strip().lower() == "test" and not force_in_test:
+        return
+
+    now = time.monotonic()
+    dq = _prune_user_calls(user_id, now)
+    max_rpm = max(1, int(getattr(settings, "user_nim_max_rpm", 24)))
+    cooldown_s = max(0.0, float(getattr(settings, "user_nim_min_cooldown_s", 1.75)))
+    max_conc = max(1, int(getattr(settings, "user_nim_max_concurrent_turns", 1)))
+
+    active = max(0, int(_user_nim_active_turns.get(user_id, 0)))
+    if reserve_active and active >= max_conc:
+        raise UserNimQuotaExceeded(
+            "Another response is already active for your account. Wait for it to finish or cancel it before sending again.",
+            retry_after_seconds=2,
+            rpm_used=len(dq),
+            rpm_limit=max_rpm,
+            code="USER_NIM_CONCURRENT_LIMIT",
+        )
+
+    last_turn = _user_nim_last_turn.get(user_id, 0.0)
+    if check_cooldown and last_turn > 0.0 and cooldown_s > 0.0 and (now - last_turn) < cooldown_s:
+        wait_s = max(1, math.ceil(cooldown_s - (now - last_turn)))
+        raise UserNimQuotaExceeded(
+            f"Slow down slightly to stay under NVIDIA NIM rate limits. Retry in {wait_s}s.",
+            retry_after_seconds=wait_s,
+            rpm_used=len(dq),
+            rpm_limit=max_rpm,
+            code="USER_NIM_COOLDOWN",
+        )
+
+    if len(dq) >= max_rpm:
+        oldest = dq[0]
+        wait_s = max(1, math.ceil(60.0 - (now - oldest)))
+        raise UserNimQuotaExceeded(
+            f"NVIDIA NIM per-user safety quota reached ({len(dq)}/{max_rpm} requests in 60s). Retry in {wait_s}s.",
+            retry_after_seconds=wait_s,
+            rpm_used=len(dq),
+            rpm_limit=max_rpm,
+            code="USER_NIM_RATE_LIMIT",
+        )
+
+    _user_nim_last_turn[user_id] = now
+    if reserve_active:
+        _user_nim_active_turns[user_id] = active + 1
+
+
+def release_user_nim_turn(user_id: str) -> None:
+    """Decrement a user's active turn count cleanly after streaming/probe completes or cancels."""
+    if not user_id:
+        return
+    cur = _user_nim_active_turns.get(user_id, 0)
+    if cur <= 1:
+        _user_nim_active_turns.pop(user_id, None)
+    else:
+        _user_nim_active_turns[user_id] = cur - 1
+
+
+async def acquire_nim_rate_slot(
+    settings: Settings,
+    user_id: str | None = None,
+    *,
+    force_in_test: bool = False,
+) -> None:
+    """Record per-user NIM call and enforce minimum spacing (1.5s-2.0s default) between outbound NIM requests."""
     global _last_nim_request_ts
     min_interval = max(0.0, float(getattr(settings, "nim_min_request_interval_s", 1.65)))
-    if settings.environment.strip().lower() == "test" or min_interval <= 0:
+    if settings.environment.strip().lower() == "test" and not force_in_test:
+        if user_id:
+            now_rec = time.monotonic()
+            _prune_user_calls(user_id, now_rec).append(now_rec)
+        return
+    if min_interval <= 0:
+        if user_id:
+            now_rec = time.monotonic()
+            _prune_user_calls(user_id, now_rec).append(now_rec)
         return
 
     loop = asyncio.get_running_loop()
@@ -60,7 +219,10 @@ async def acquire_nim_rate_slot(settings: Settings) -> None:
         elapsed = now - _last_nim_request_ts
         if _last_nim_request_ts > 0.0 and elapsed < min_interval:
             await asyncio.sleep(min_interval - elapsed)
-        _last_nim_request_ts = time.monotonic()
+        dispatched_at = time.monotonic()
+        _last_nim_request_ts = dispatched_at
+        if user_id:
+            _prune_user_calls(user_id, dispatched_at).append(dispatched_at)
 
 
 @dataclass(slots=True)
@@ -224,6 +386,153 @@ class _ThinkTagSplitter:
         if not rem:
             return "", ""
         return (rem, "") if self.in_think else ("", rem)
+
+
+_TOOL_CALL_BLOCK_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
+_TOOL_ARG_PAIR_RE = re.compile(
+    r"<arg_key>\s*(.*?)\s*</arg_key>\s*<arg_value>\s*(.*?)\s*</arg_value>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _coerce_arg_value(raw: str) -> Any:
+    trimmed = raw.strip()
+    if trimmed == "":
+        return ""
+    if trimmed[0] in ("{", "[", '"') or trimmed in ("true", "false", "null"):
+        try:
+            return json.loads(trimmed)
+        except json.JSONDecodeError:
+            pass
+    if re.fullmatch(r"-?\d+", trimmed):
+        try:
+            return int(trimmed)
+        except ValueError:
+            pass
+    return trimmed
+
+
+def _parse_inline_tool_call_body(inner: str) -> dict[str, Any] | None:
+    """Parse either Qwen XML (`name<arg_key>k</arg_key><arg_value>v</arg_value>`) or JSON inside <tool_call>."""
+    cleaned = inner.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("{"):
+        try:
+            obj = json.loads(cleaned)
+            if isinstance(obj, dict) and isinstance(obj.get("name"), str) and obj["name"].strip():
+                raw_args = obj.get("arguments", {})
+                if isinstance(raw_args, str):
+                    args_str = raw_args
+                elif isinstance(raw_args, dict):
+                    args_str = json.dumps(raw_args)
+                else:
+                    args_str = "{}"
+                return {
+                    "id": str(obj.get("id") or ""),
+                    "type": "function",
+                    "function": {"name": obj["name"].strip(), "arguments": args_str},
+                }
+        except json.JSONDecodeError:
+            return None
+
+    first_arg_idx = cleaned.lower().find("<arg_key>")
+    fn_name = (cleaned[:first_arg_idx] if first_arg_idx != -1 else cleaned).strip()
+    fn_name = re.sub(r"[^A-Za-z0-9_.:-]", "", fn_name)
+    if not fn_name:
+        return None
+    args_dict: dict[str, Any] = {}
+    for k_raw, v_raw in _TOOL_ARG_PAIR_RE.findall(cleaned):
+        key = k_raw.strip()
+        if key:
+            args_dict[key] = _coerce_arg_value(v_raw)
+    return {
+        "id": "",
+        "type": "function",
+        "function": {"name": fn_name, "arguments": json.dumps(args_dict)},
+    }
+
+
+def extract_inline_tool_calls(text: str) -> tuple[list[dict[str, Any]], str]:
+    """Extract inline <tool_call>...</tool_call> calls from text and return (calls, cleaned_text)."""
+    if not text or "<tool_call" not in text.lower():
+        return [], text
+    calls: list[dict[str, Any]] = []
+    for match in _TOOL_CALL_BLOCK_RE.finditer(text):
+        parsed = _parse_inline_tool_call_body(match.group(1))
+        if parsed is not None:
+            calls.append(parsed)
+    cleaned = _TOOL_CALL_BLOCK_RE.sub("", text)
+    # Strip any truncated unclosed trailing <tool_call>... tail so XML never leaks.
+    tail_idx = cleaned.lower().find("<tool_call")
+    if tail_idx != -1:
+        tail_parsed = _parse_inline_tool_call_body(re.sub(r"^<tool_call[^>]*>", "", cleaned[tail_idx:], flags=re.IGNORECASE))
+        if tail_parsed is not None:
+            calls.append(tail_parsed)
+        cleaned = cleaned[:tail_idx]
+    return calls, cleaned.strip()
+
+
+class _ToolCallTagFilter:
+    """Streaming filter withholding <tool_call>...</tool_call> XML blocks from visible tokens."""
+
+    def __init__(self) -> None:
+        self.in_tool = False
+        self.buf = ""
+        self.captured_calls: list[dict[str, Any]] = []
+
+    def feed(self, chunk: str) -> str:
+        self.buf += chunk
+        vis_out: list[str] = []
+        open_tag = "<tool_call>"
+        close_tag = "</tool_call>"
+        while self.buf:
+            lower_buf = self.buf.lower()
+            if not self.in_tool:
+                idx = lower_buf.find(open_tag)
+                if idx != -1:
+                    if idx > 0:
+                        vis_out.append(self.buf[:idx])
+                    self.buf = self.buf[idx + len(open_tag) :]
+                    self.in_tool = True
+                    continue
+                hold = 0
+                for k in range(min(len(open_tag) - 1, len(lower_buf)), 0, -1):
+                    if open_tag.startswith(lower_buf[-k:]):
+                        hold = k
+                        break
+                if hold:
+                    vis_out.append(self.buf[:-hold])
+                    self.buf = self.buf[-hold:]
+                else:
+                    vis_out.append(self.buf)
+                    self.buf = ""
+                break
+            else:
+                idx = lower_buf.find(close_tag)
+                if idx != -1:
+                    inner = self.buf[:idx]
+                    parsed = _parse_inline_tool_call_body(inner)
+                    if parsed is not None:
+                        self.captured_calls.append(parsed)
+                    self.buf = self.buf[idx + len(close_tag) :]
+                    self.in_tool = False
+                    continue
+                break
+        return "".join(vis_out)
+
+    def flush(self) -> str:
+        rem = self.buf
+        self.buf = ""
+        if not rem:
+            return ""
+        if self.in_tool:
+            parsed = _parse_inline_tool_call_body(rem)
+            if parsed is not None:
+                self.captured_calls.append(parsed)
+            self.in_tool = False
+            return ""
+        return rem
 
 
 async def _flush_partial_message(
@@ -451,14 +760,16 @@ async def stream_nim_chat(
 
     for tool_round in range(max_tool_rounds + 1):
         round_tool_calls: dict[int, dict[str, Any]] = {}
+        tool_filter = _ToolCallTagFilter()
         round_completed = False
 
         for attempt in range(max_attempts):
             t_start = time.monotonic()
             ttft_ms: int | None = None
             round_tool_calls.clear()
+            tool_filter = _ToolCallTagFilter()
             try:
-                await acquire_nim_rate_slot(settings)
+                await acquire_nim_rate_slot(settings, user_id=user_id)
                 async with aconnect_sse(client, "POST", url, headers=headers, json=body, timeout=timeout) as event_source:
                     resp = event_source.response
                     if resp.status_code != 200:
@@ -638,25 +949,27 @@ async def stream_nim_chat(
                                 thinking_acc.append(t_part)
                                 yield {"event": "thinking", "data": {"text": t_part}}
                             if v_part and not round_tool_calls:
-                                if ttft_ms is None:
-                                    ttft_ms = max(1, int((time.monotonic() - t_start) * 1000))
-                                accumulated.append(v_part)
-                                chunk_count += 1
-                                yield {"event": "token", "data": {"text": v_part}}
+                                safe_v = tool_filter.feed(v_part)
+                                if safe_v:
+                                    if ttft_ms is None:
+                                        ttft_ms = max(1, int((time.monotonic() - t_start) * 1000))
+                                    accumulated.append(safe_v)
+                                    chunk_count += 1
+                                    yield {"event": "token", "data": {"text": safe_v}}
 
-                                now_m = time.monotonic()
-                                if chunk_count % 32 == 0 or (now_m - last_flush) >= 0.5:
-                                    await _flush_partial_message(
-                                        settings,
-                                        assistant_message_id,
-                                        "".join(accumulated),
-                                        "streaming",
-                                        model.model_id,
-                                        thinking_text="".join(thinking_acc),
-                                        references=refs_list,
-                                        tool_runs=tool_runs_acc or None,
-                                    )
-                                    last_flush = now_m
+                                    now_m = time.monotonic()
+                                    if chunk_count % 32 == 0 or (now_m - last_flush) >= 0.5:
+                                        await _flush_partial_message(
+                                            settings,
+                                            assistant_message_id,
+                                            "".join(accumulated),
+                                            "streaming",
+                                            model.model_id,
+                                            thinking_text="".join(thinking_acc),
+                                            references=refs_list,
+                                            tool_runs=tool_runs_acc or None,
+                                        )
+                                        last_flush = now_m
 
                 round_completed = True
                 break
@@ -723,9 +1036,18 @@ async def stream_nim_chat(
         if not round_completed:
             return
 
+        # Flush any buffered fragments before checking structured or inline XML tool calls.
+        rem_t, rem_v = think_splitter.flush()
+        if rem_t:
+            thinking_acc.append(rem_t)
+            yield {"event": "thinking", "data": {"text": rem_t}}
+        safe_tail = (tool_filter.feed(rem_v) if rem_v else "") + tool_filter.flush()
+        if not round_tool_calls and tool_filter.captured_calls and chat_tools:
+            for idx_ic, ic in enumerate(tool_filter.captured_calls):
+                round_tool_calls[idx_ic] = ic
+
         # If model emitted optional tool call(s) in Chat Agent mode and rounds remain, execute directly & loop back!
         if round_tool_calls and tool_ctx is not None and tool_round < max_tool_rounds:
-            think_splitter.flush()
             ordered_calls = [round_tool_calls[k] for k in sorted(round_tool_calls.keys())]
             for idx_tc, tc in enumerate(ordered_calls):
                 if not tc["id"]:
@@ -787,16 +1109,52 @@ async def stream_nim_chat(
             if tool_round + 1 == max_tool_rounds:
                 body.pop("tools", None)
                 body.pop("tool_choice", None)
+                outbound_messages.append(
+                    {
+                        "role": "system",
+                        "content": (
+                            "Tool call budget reached. Do NOT call any tools or emit <tool_call> tags. "
+                            "Write the clearest complete final answer now using only the tool results gathered above."
+                        ),
+                    }
+                )
             continue
 
-        # Flush any buffered trailing fragment from <think> splitter.
-        rem_t, rem_v = think_splitter.flush()
-        if rem_t:
-            thinking_acc.append(rem_t)
-            yield {"event": "thinking", "data": {"text": rem_t}}
-        if rem_v:
-            accumulated.append(rem_v)
-            yield {"event": "token", "data": {"text": rem_v}}
+        if safe_tail:
+            accumulated.append(safe_tail)
+            yield {"event": "token", "data": {"text": safe_tail}}
+
+        # If model ignored final-round instructions and emitted only stripped <tool_call> XML, force one clean synthesis turn.
+        if not "".join(accumulated).strip() and tool_runs_acc:
+            try:
+                await acquire_nim_rate_slot(settings, user_id=user_id)
+                synth_resp = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": model.model_id,
+                        "messages": [
+                            *outbound_messages,
+                            {
+                                "role": "user",
+                                "content": "Summarize the final answer directly in plain prose or Markdown from the tool results above. Do not emit <tool_call> tags.",
+                            },
+                        ],
+                        "temperature": 0.3,
+                        "max_tokens": 2048,
+                        "stream": False,
+                    },
+                    timeout=timeout,
+                )
+                if synth_resp.status_code == 200:
+                    synth_msg = (synth_resp.json().get("choices") or [{}])[0].get("message") or {}
+                    synth_raw = str(synth_msg.get("content") or "")
+                    _, synth_clean = extract_inline_tool_calls(synth_raw)
+                    if synth_clean:
+                        accumulated.append(synth_clean)
+                        yield {"event": "token", "data": {"text": synth_clean}}
+            except Exception:
+                pass
 
         t_post_start = time.monotonic()
         inference_ms = max(1, int((t_post_start - t_start) * 1000))

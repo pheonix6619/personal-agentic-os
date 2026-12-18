@@ -4,6 +4,21 @@ Versioning rule:
 - Every individual feature increment receives a `+0.0.1` (`x.x.1`) bump.
 - Every bundled milestone release receives a `+0.1.0` (`x.1`) bump.
 
+## [1.9.1] - 2026-12-18 (`versionCode = 16` backend/web)
+Security Hardening & User-Level NVIDIA NIM Rate-Limiting Update:
+
+- **Per-User NVIDIA NIM Quota & Cooldown Guard (`backend/app/gateway.py`, `backend/app/config.py`, `backend/app/routes/`):**
+  - Enforced per-user turn cooldown (`user_nim_min_cooldown_s = 1.75s`), active turn concurrency cap (`user_nim_max_concurrent_turns = 1`), and rolling 60-second outbound NIM call budget (`user_nim_max_rpm = 24`) across `/api/conversations/*/messages/stream`, `/api/tasks/stream`, `/api/tasks/*/approve`, `/api/models/probe`, and `/api/models/probe-all`, returning structured `HTTP 429` with `Retry-After`.
+  - Added global `1.65s` outbound NIM request pacing (`acquire_nim_rate_slot`) across `gateway.py`, `agent.py`, `models_registry.py`, and `memory.py`, plus `GET /api/models/quota` telemetry.
+  - Added client-side `429` draft preservation, `Retry-After` countdown banner, and `NIM quota` headroom indicator in `App.svelte` and `ComposerDock.svelte`.
+- **Inline `<tool_call>` XML Parser & Synthesis Guard (`gateway.py`, `agent.py`):**
+  - Fixed tool-budget/synthesis `<tool_call>tool_name<arg_key>...` XML leaks (observed with `poolside/laguna-xs-2.1`) via streaming `_ToolCallTagFilter`, `extract_inline_tool_calls`, and tool-free fallback synthesis.
+- **Security Hardening (`config.py`, `main.py`, `security.py`, `web_reach.py`, `tools.py`, `markdown.js`):**
+  - Removed hardcoded `secret_key` fallback and enforced `validate_runtime_security` fail-fast check in production (`environment == "production"`).
+  - Hardened SSRF prevention via DNS-pinned `ssrf_safe_get` across `web_reach.py`, restricted `bubblewrap` `/proc` and `/dev` mounts to `--tmpfs` + minimal device nodes, and replaced `script-src 'unsafe-inline'` + wildcard `postMessage(..., '*')` with CSP nonces and explicit `parentOrigin`.
+- **CI Update (`.github/workflows/ci-and-strix.yml`):**
+  - Made `Strix Cybersecurity Agent Gate` manual (`workflow_dispatch` only) per user preference while keeping automated Secret Hygiene, Ruff/Pytest, Vitest/Vite build budget, Android Unit Tests/Lint, and Playwright E2E running on every push.
+
 ## [1.9.0] - 2026-12-18 (`versionCode = 16`)
 Automated Pipeline, Strix Security Gate, Transport Hardening & Web Parity Release:
 

@@ -4,6 +4,28 @@ export function setCsrfToken(token) {
   csrfToken = token || '';
 }
 
+function buildHttpError(resp, errData) {
+  let detail = `HTTP ${resp.status}`;
+  let code = '';
+  let retryAfterSeconds = 0;
+  if (errData && typeof errData === 'object') {
+    detail = errData.detail || errData.error?.message || detail;
+    code = errData.code || '';
+    if (Number.isFinite(Number(errData.retry_after_seconds))) {
+      retryAfterSeconds = Math.max(0, Math.ceil(Number(errData.retry_after_seconds)));
+    }
+  }
+  const hdrRetry = Number(resp.headers?.get?.('retry-after') || 0);
+  if (!retryAfterSeconds && Number.isFinite(hdrRetry) && hdrRetry > 0) {
+    retryAfterSeconds = Math.ceil(hdrRetry);
+  }
+  const err = new Error(detail);
+  err.status = resp.status;
+  err.code = code;
+  err.retryAfterSeconds = retryAfterSeconds;
+  return err;
+}
+
 export async function apiFetch(path, options = {}) {
   const headers = new Headers(options.headers || {});
   const method = (options.method || 'GET').toUpperCase();
@@ -23,16 +45,13 @@ export async function apiFetch(path, options = {}) {
   });
 
   if (!resp.ok) {
-    let detail = `HTTP ${resp.status}`;
+    let errData = null;
     try {
-      const errData = await resp.json();
-      detail = errData.detail || errData.error?.message || detail;
+      errData = await resp.json();
     } catch {
       // ignore non-JSON error body
     }
-    const err = new Error(detail);
-    err.status = resp.status;
-    throw err;
+    throw buildHttpError(resp, errData);
   }
 
   const ct = resp.headers.get('content-type') || '';
@@ -60,14 +79,13 @@ export async function streamSsePost(path, payload, { signal, onEvent }) {
   });
 
   if (!resp.ok || !resp.body) {
-    let detail = `HTTP ${resp.status}`;
+    let errData = null;
     try {
-      const errData = await resp.json();
-      detail = errData.detail || detail;
+      errData = await resp.json();
     } catch {
       // ignore
     }
-    throw new Error(detail);
+    throw buildHttpError(resp, errData);
   }
 
   const reader = resp.body.getReader();

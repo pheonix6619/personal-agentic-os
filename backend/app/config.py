@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     nim_total_timeout_s: float = 360.0
     sse_heartbeat_interval_s: float = 15.0
     nim_min_request_interval_s: float = 1.65
+    user_nim_max_rpm: int = 24
+    user_nim_min_cooldown_s: float = 1.75
+    user_nim_max_concurrent_turns: int = 1
 
     # Periodic latency ranking probe (RPM-safe defaults)
     enable_latency_probe: bool = True

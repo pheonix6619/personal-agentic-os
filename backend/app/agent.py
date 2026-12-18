@@ -13,7 +13,7 @@ import httpx
 from .config import Settings
 from .context_manager import assemble_context, estimate_tokens
 from .db import get_db
-from .gateway import acquire_nim_rate_slot
+from .gateway import acquire_nim_rate_slot, extract_inline_tool_calls
 from .models_registry import (
     diagnose_model_unavailability,
     record_model_failure,
@@ -502,7 +502,7 @@ async def run_agent_task(
             if active_tools:
                 req_payload["tools"] = active_tools
                 req_payload["tool_choice"] = "auto"
-            await acquire_nim_rate_slot(settings)
+            await acquire_nim_rate_slot(settings, user_id=user_id)
             resp = await http_client.post(
                 url,
                 headers=headers,
@@ -555,6 +555,9 @@ async def run_agent_task(
         tool_calls = choice_msg.get("tool_calls") or []
         raw_content = choice_msg.get("content") or ""
         step_thinking, assistant_content = _split_completed_think(raw_content, choice_msg.get("reasoning_content"))
+        inline_calls, assistant_content = extract_inline_tool_calls(assistant_content)
+        if not tool_calls and active_tools and inline_calls:
+            tool_calls = inline_calls
         if step_thinking:
             thinking_parts.append(step_thinking)
             yield {"event": "thinking", "data": {"text": ("\n\n" if len(thinking_parts) > 1 else "") + step_thinking}}
@@ -749,7 +752,7 @@ async def run_agent_task(
                 "content": "Tool step budget reached. Provide the clearest final answer now using the observations gathered so far, without calling more tools.",
             },
         ]
-        await acquire_nim_rate_slot(settings)
+        await acquire_nim_rate_slot(settings, user_id=user_id)
         synth_resp = await http_client.post(
             url,
             headers=headers,
@@ -765,6 +768,7 @@ async def run_agent_task(
         if synth_resp.status_code == 200:
             synth_msg = (synth_resp.json().get("choices") or [{}])[0].get("message") or {}
             synth_think, synth_text = _split_completed_think(synth_msg.get("content") or "", synth_msg.get("reasoning_content"))
+            _, synth_text = extract_inline_tool_calls(synth_text)
             if synth_think:
                 thinking_parts.append(synth_think)
                 yield {"event": "thinking", "data": {"text": synth_think}}

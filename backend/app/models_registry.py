@@ -854,7 +854,7 @@ async def probe_next_stale_model(
     try:
         from .gateway import acquire_nim_rate_slot
 
-        await acquire_nim_rate_slot(settings)
+        await acquire_nim_rate_slot(settings, user_id=user_id)
         resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
         elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         if resp.status_code == 200:
@@ -963,7 +963,7 @@ async def probe_all_working_models(
     for _idx, m in enumerate(candidates):
         from .gateway import acquire_nim_rate_slot
 
-        await acquire_nim_rate_slot(settings)
+        await acquire_nim_rate_slot(settings, user_id=user_id)
         t0 = time.monotonic()
         try:
             resp = await client.post(
