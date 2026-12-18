@@ -655,7 +655,7 @@
       stage.appendChild(iframe);
     }
     iframe.onload = () => dismissStageLoader(stage);
-    iframe.srcdoc = buildSandboxedSrcdoc(rawHtml, isDark, fid);
+    iframe.srcdoc = buildSandboxedSrcdoc(rawHtml, isDark, fid, window.location.origin);
   }
 
   function syncVizCards(node, opts) {
@@ -2953,7 +2953,7 @@
               onload={() => {
                 if (fullscreenViz) fullscreenViz = { ...fullscreenViz, loading: false };
               }}
-              srcdoc={buildSandboxedSrcdoc(fullscreenViz.rawHtml, darkMode, fullscreenViz.frameId)}
+              srcdoc={buildSandboxedSrcdoc(fullscreenViz.rawHtml, darkMode, fullscreenViz.frameId, window.location.origin)}
               class="flex-1 w-full h-full border-0 bg-transparent"
             ></iframe>
           {/key}

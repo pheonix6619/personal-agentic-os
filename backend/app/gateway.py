@@ -5,6 +5,7 @@ import json
 import random
 import time
 import uuid
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -35,6 +36,31 @@ from .tools import (
     is_tool_error_output,
     repair_tool_json,
 )
+
+
+_nim_rate_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+_last_nim_request_ts: float = 0.0
+
+
+async def acquire_nim_rate_slot(settings: Settings) -> None:
+    """Enforce minimum spacing (1.5s-2.0s default) between outbound NVIDIA NIM requests."""
+    global _last_nim_request_ts
+    min_interval = max(0.0, float(getattr(settings, "nim_min_request_interval_s", 1.65)))
+    if settings.environment.strip().lower() == "test" or min_interval <= 0:
+        return
+
+    loop = asyncio.get_running_loop()
+    lock = _nim_rate_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _nim_rate_locks[loop] = lock
+
+    async with lock:
+        now = time.monotonic()
+        elapsed = now - _last_nim_request_ts
+        if _last_nim_request_ts > 0.0 and elapsed < min_interval:
+            await asyncio.sleep(min_interval - elapsed)
+        _last_nim_request_ts = time.monotonic()
 
 
 @dataclass(slots=True)
@@ -432,6 +458,7 @@ async def stream_nim_chat(
             ttft_ms: int | None = None
             round_tool_calls.clear()
             try:
+                await acquire_nim_rate_slot(settings)
                 async with aconnect_sse(client, "POST", url, headers=headers, json=body, timeout=timeout) as event_source:
                     resp = event_source.response
                     if resp.status_code != 200:

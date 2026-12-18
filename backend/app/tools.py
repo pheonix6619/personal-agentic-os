@@ -695,8 +695,13 @@ async def _run_in_bwrap(ctx: ToolContext, argv: list[str], timeout_s: int = 15) 
     if purelib and Path(purelib).is_dir():
         cmd.extend(["--ro-bind-try", purelib, "/opt/py_libs"])
     cmd.extend([
-        "--proc", "/proc",
-        "--dev", "/dev",
+        "--dir", "/proc",
+        "--tmpfs", "/proc",
+        "--dir", "/dev",
+        "--tmpfs", "/dev",
+        "--dev-bind-try", "/dev/null", "/dev/null",
+        "--ro-bind-try", "/dev/urandom", "/dev/urandom",
+        "--ro-bind-try", "/dev/zero", "/dev/zero",
         "--tmpfs", "/tmp",
         "--bind", str(ws_root), "/workspace",
         "--chdir", "/workspace",

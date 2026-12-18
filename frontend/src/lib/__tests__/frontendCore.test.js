@@ -57,9 +57,17 @@ describe('markdown and sandbox security', () => {
     expect(html).toContain('katex');
   });
 
-  it('enforces default-src none CSP on sandboxed HTML iframes and closes truncated scripts', () => {
-    const doc = buildSandboxedSrcdoc('<div>Demo</div><script>console.log("hi")', true, 'frame-1');
+  it('enforces nonce-gated strict CSP on sandboxed HTML iframes without unsafe-inline scripts', () => {
+    const doc = buildSandboxedSrcdoc(
+      '<div>Demo</div><script>console.log("hi")',
+      true,
+      'frame-1',
+      'https://app.example.com'
+    );
     expect(doc).toContain("default-src 'none'");
+    expect(doc).toContain("script-src 'nonce-");
+    expect(doc).not.toContain("script-src 'unsafe-inline'");
+    expect(doc).toContain('https://app.example.com');
     expect(doc).toContain('</script>');
     expect(doc).toContain('cut off before completion');
   });

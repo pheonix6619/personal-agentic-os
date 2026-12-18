@@ -9,8 +9,10 @@ import secrets
 import socket
 import time
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -156,6 +158,21 @@ def new_csrf_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+def _ensure_public_ip(ip_str: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Validate that an IP literal belongs strictly to the public internet."""
+    ip_obj = ipaddress.ip_address(ip_str)
+    if (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
+        raise ValueError(f"Blocked non-public IP resolution: {ip_str}")
+    return ip_obj
+
+
 def validate_external_url(raw_url: str) -> tuple[str, list[str]]:
     """
     Validate an external URL against SSRF targets (OCI IMDS 169.254.169.254,
@@ -179,21 +196,56 @@ def validate_external_url(raw_url: str) -> tuple[str, list[str]]:
     resolved_ips: list[str] = []
     for _, _, _, _, sockaddr in addr_infos:
         ip_str = sockaddr[0]
-        ip_obj = ipaddress.ip_address(ip_str)
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        ):
-            raise ValueError(f"Blocked non-public IP resolution: {ip_str}")
-        resolved_ips.append(ip_str)
+        _ensure_public_ip(ip_str)
+        if ip_str not in resolved_ips:
+            resolved_ips.append(ip_str)
 
     if not resolved_ips:
         raise ValueError("No valid public IP addresses resolved")
     return raw_url, resolved_ips
+
+
+async def ssrf_safe_get(http_client: httpx.AsyncClient, raw_url: str, **kwargs: Any) -> httpx.Response:
+    """
+    Perform an SSRF-hardened GET with DNS pinning to prevent TOCTOU DNS rebinding.
+    Pins the validated public IP + Host/SNI for live AsyncHTTPTransport connections while
+    preserving full URL compatibility for unit-test MockTransport harnesses.
+    """
+    _, resolved_ips = validate_external_url(raw_url)
+    parsed = urlparse(raw_url)
+    transport = getattr(http_client, "_transport", None)
+    call_kwargs = dict(kwargs)
+    call_kwargs.setdefault("follow_redirects", False)
+
+    target_url = raw_url
+    if isinstance(transport, httpx.AsyncHTTPTransport) and resolved_ips:
+        pinned_ip = resolved_ips[0]
+        ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+        port_suffix = f":{parsed.port}" if parsed.port else ""
+        path_part = parsed.path or "/"
+        query_part = f"?{parsed.query}" if parsed.query else ""
+        target_url = f"{parsed.scheme}://{ip_host}{port_suffix}{path_part}{query_part}"
+
+        merged_headers = dict(call_kwargs.pop("headers", None) or {})
+        merged_headers.setdefault("Host", parsed.netloc)
+        call_kwargs["headers"] = merged_headers
+
+        if parsed.scheme == "https" and parsed.hostname:
+            merged_ext = dict(call_kwargs.pop("extensions", None) or {})
+            merged_ext.setdefault("sni_hostname", parsed.hostname)
+            call_kwargs["extensions"] = merged_ext
+
+    resp = await http_client.get(target_url, **call_kwargs)
+    net_stream = resp.extensions.get("network_stream")
+    if net_stream is not None:
+        try:
+            peer = net_stream.get_extra_info("peername")
+            if peer and isinstance(peer, tuple) and peer[0]:
+                _ensure_public_ip(str(peer[0]))
+        except ValueError:
+            await resp.aclose()
+            raise
+    return resp
 
 
 def _derive_api_key_cipher_key(settings: Settings) -> bytes:

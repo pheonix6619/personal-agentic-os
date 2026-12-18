@@ -17,7 +17,7 @@ import httpx
 from ddgs import DDGS
 from selectolax.lexbor import LexborHTMLParser
 
-from .security import validate_external_url
+from .security import ssrf_safe_get, validate_external_url
 
 _EXA_MCP_URL = "https://mcp.exa.ai/mcp"
 _JINA_READER_PREFIX = "https://r.jina.ai/"
@@ -447,8 +447,8 @@ async def _fetch_direct(http_client: httpx.AsyncClient, url: str) -> tuple[str |
     current_url = url
     try:
         for _ in range(5):
-            validate_external_url(current_url)
-            resp = await http_client.get(
+            resp = await ssrf_safe_get(
+                http_client,
                 current_url,
                 headers=_BROWSER_HEADERS,
                 follow_redirects=False,
@@ -484,7 +484,8 @@ async def _fetch_jina_reader(http_client: httpx.AsyncClient, url: str) -> tuple[
         return None, "Jina Reader in cooldown"
     validate_external_url(url)
     try:
-        resp = await http_client.get(
+        resp = await ssrf_safe_get(
+            http_client,
             f"{_JINA_READER_PREFIX}{url}",
             headers={"User-Agent": _BROWSER_HEADERS["User-Agent"], "Accept": "text/plain"},
             timeout=16.0,
@@ -544,8 +545,7 @@ async def _try_channel_fast_path(http_client: httpx.AsyncClient, url: str) -> tu
     if m_gh:
         raw_url = f"https://raw.githubusercontent.com/{m_gh.group(1)}/{m_gh.group(2)}/{m_gh.group(3)}/{m_gh.group(4)}"
         try:
-            validate_external_url(raw_url)
-            r = await http_client.get(raw_url, headers={"User-Agent": "AgenticOS-Research/1.0"}, timeout=10.0)
+            r = await ssrf_safe_get(http_client, raw_url, headers={"User-Agent": "AgenticOS-Research/1.0"}, timeout=10.0)
             if r.status_code == 200 and r.text.strip():
                 return r.text, "github-raw"
         except Exception:
@@ -555,8 +555,8 @@ async def _try_channel_fast_path(http_client: httpx.AsyncClient, url: str) -> tu
         clean_path = parsed.path.rstrip("/")
         json_url = f"https://old.reddit.com{clean_path}.json?raw_json=1&limit=12"
         try:
-            validate_external_url(json_url)
-            r = await http_client.get(
+            r = await ssrf_safe_get(
+                http_client,
                 json_url,
                 headers={"User-Agent": "linux:AgenticOS-Research:1.0 (by /u/agenticos_reader)"},
                 timeout=10.0,
@@ -596,8 +596,8 @@ async def _try_channel_fast_path(http_client: httpx.AsyncClient, url: str) -> tu
             watch_url = f"https://www.youtube.com/watch?v={vid}"
             parts: list[str] = []
             try:
-                validate_external_url("https://www.youtube.com/oembed")
-                oe = await http_client.get(
+                oe = await ssrf_safe_get(
+                    http_client,
                     "https://www.youtube.com/oembed",
                     params={"url": watch_url, "format": "json"},
                     headers={"User-Agent": "AgenticOS-Research/1.0"},
@@ -609,8 +609,7 @@ async def _try_channel_fast_path(http_client: httpx.AsyncClient, url: str) -> tu
             except Exception:
                 pass
             try:
-                validate_external_url(watch_url)
-                pg = await http_client.get(watch_url, headers=_BROWSER_HEADERS, timeout=10.0)
+                pg = await ssrf_safe_get(http_client, watch_url, headers=_BROWSER_HEADERS, timeout=10.0)
                 if pg.status_code == 200:
                     cap_m = re.search(r'"captionTracks":\s*(\[[^\]]+\])', pg.text)
                     if cap_m:
@@ -621,8 +620,7 @@ async def _try_channel_fast_path(http_client: httpx.AsyncClient, url: str) -> tu
                         )
                         base_u = (en_track or {}).get("baseUrl")
                         if base_u:
-                            validate_external_url(base_u)
-                            tr = await http_client.get(base_u, headers=_BROWSER_HEADERS, timeout=8.0)
+                            tr = await ssrf_safe_get(http_client, base_u, headers=_BROWSER_HEADERS, timeout=8.0)
                             if tr.status_code == 200 and "<text" in tr.text:
                                 root = ET.fromstring(tr.text)
                                 cap_lines = [html.unescape("".join(el.itertext())).strip() for el in root.findall(".//text")]

@@ -12,7 +12,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from .cleanup import cleanup_expired_files
-from .config import Settings, get_settings
+from .config import Settings, get_settings, validate_runtime_security
 from .db import init_db
 from .models_registry import probe_next_stale_model, seed_default_models
 from .routes import auth, conversations, extensions, files, health, memory, models, ota, personas, tasks, workspace
@@ -57,7 +57,7 @@ async def _file_cleanup_loop(settings: Settings) -> None:
 
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
     """Construct and configure the FastAPI application instance."""
-    settings = custom_settings or get_settings()
+    settings = validate_runtime_security(custom_settings or get_settings())
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     settings.workspace_dir.mkdir(parents=True, exist_ok=True)

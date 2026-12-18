@@ -25,6 +25,7 @@ def make_test_settings(tmp_path: Path, nvidia_key: str = "") -> Settings:
 
     limiter._storage.reset()
     return Settings(
+        environment="test",
         data_dir=tmp_path,
         db_path=tmp_path / "test.db",
         uploads_dir=tmp_path / "uploads",
@@ -1514,6 +1515,10 @@ async def test_web_reach_skill_extracts_articles_enforces_ssrf_and_recovers_75pc
         return httpx.Response(404, text="Not found")
 
     monkeypatch.setattr("app.web_reach.validate_external_url", ssrf_guard)
+    monkeypatch.setattr(
+        "app.security.validate_external_url",
+        lambda u: (ssrf_guard(u) or (u, ["93.184.216.34"])),
+    )
     async with httpx.AsyncClient(transport=httpx.MockTransport(mock_transport_handler)) as client:
         ssrf_res = await reach_fetch(client, "http://127.0.0.1:8000/health")
         assert ssrf_res.startswith("Fetch blocked or failed:")
@@ -1939,4 +1944,144 @@ async def test_v18_prompt_tree_branching_and_thinking_tool_flags(tmp_path: Path)
             restored_user = next(m for m in switched.json()["messages"] if m["role"] == "user")
             assert restored_user["content_text"] == "First prompt branch"
             assert restored_user["sibling_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_runtime_security_fail_fast_and_test_autokey(tmp_path: Path) -> None:
+    from app.config import validate_runtime_security
+
+    for bad_secret in ("", "short-secret", "dev-insecure-change-me-32-bytes-minimum!!"):
+        prod_bad = Settings(
+            environment="production",
+            data_dir=tmp_path,
+            db_path=tmp_path / "p.db",
+            uploads_dir=tmp_path / "u",
+            workspace_dir=tmp_path / "w",
+            secret_key=bad_secret,
+        )
+        with pytest.raises(RuntimeError):
+            validate_runtime_security(prod_bad)
+
+    test_auto = Settings(
+        environment="test",
+        data_dir=tmp_path,
+        db_path=tmp_path / "t.db",
+        uploads_dir=tmp_path / "u",
+        workspace_dir=tmp_path / "w",
+        secret_key="",
+    )
+    validate_runtime_security(test_auto)
+    assert len(test_auto.secret_key) >= 32
+
+
+@pytest.mark.asyncio
+async def test_ssrf_safe_get_pins_public_ip_and_blocks_private(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    from app.security import _ensure_public_ip, ssrf_safe_get
+
+    with pytest.raises(ValueError):
+        _ensure_public_ip("127.0.0.1")
+    with pytest.raises(ValueError):
+        _ensure_public_ip("169.254.169.254")
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
+    )
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(ValueError):
+            await ssrf_safe_get(client, "https://rebind.example.com/secret")
+
+    seen_requests: list[httpx.Request] = []
+
+    class _RecordingAsyncTransport(httpx.AsyncHTTPTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            seen_requests.append(request)
+            return httpx.Response(200, text="ok")
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+    async with httpx.AsyncClient(transport=_RecordingAsyncTransport()) as client:
+        resp = await ssrf_safe_get(client, "https://example.com/hello?a=1")
+        assert resp.status_code == 200
+        assert len(seen_requests) == 1
+        assert seen_requests[0].url.host == "93.184.216.34"
+        assert seen_requests[0].headers["host"] == "example.com"
+        assert seen_requests[0].extensions.get("sni_hostname") == "example.com"
+
+
+@pytest.mark.asyncio
+async def test_nim_rate_limiter_enforces_spacing(tmp_path: Path) -> None:
+    import asyncio
+    import time
+    from app import gateway
+
+    gateway._last_nim_request_ts = 0.0
+    paced_settings = Settings(
+        environment="staging",
+        data_dir=tmp_path,
+        db_path=tmp_path / "r.db",
+        uploads_dir=tmp_path / "u",
+        workspace_dir=tmp_path / "w",
+        secret_key="test-secret-key-at-least-32-bytes-long!!",
+        nim_min_request_interval_s=0.18,
+    )
+    t0 = time.monotonic()
+    await asyncio.gather(
+        gateway.acquire_nim_rate_slot(paced_settings),
+        gateway.acquire_nim_rate_slot(paced_settings),
+        gateway.acquire_nim_rate_slot(paced_settings),
+    )
+    elapsed = time.monotonic() - t0
+    assert elapsed >= 0.32
+
+    test_settings = make_test_settings(tmp_path)
+    test_settings.environment = "test"
+    t1 = time.monotonic()
+    await gateway.acquire_nim_rate_slot(test_settings)
+    await gateway.acquire_nim_rate_slot(test_settings)
+    assert (time.monotonic() - t1) < 0.1
+
+
+@pytest.mark.asyncio
+async def test_bwrap_hardening_avoids_host_proc_dev_exposure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import shutil
+    from app import tools
+
+    captured_cmd: list[str] = []
+
+    class FakeProc:
+        returncode = 0
+
+        async def communicate(self):
+            return b"ok\n", b""
+
+    async def fake_exec(*cmd, **kwargs):
+        captured_cmd.extend(str(c) for c in cmd)
+        return FakeProc()
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/bwrap" if name == "bwrap" else None)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    async with httpx.AsyncClient() as client:
+        ctx = tools.ToolContext(
+            settings=make_test_settings(tmp_path),
+            http_client=client,
+            user_id="u1",
+            conversation_id="c1",
+            task_id="t1",
+        )
+        output = await tools._run_in_bwrap(ctx, ["python3", "-c", "print('ok')"], timeout_s=5)
+    assert "exit_code: 0" in output
+    assert "ok" in output
+    assert "--proc" not in captured_cmd
+    assert "--dev" not in captured_cmd
+    assert "--unshare-all" in captured_cmd
+    assert "--tmpfs" in captured_cmd
+
 

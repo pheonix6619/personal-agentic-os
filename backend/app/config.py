@@ -1,9 +1,16 @@
 """Application configuration loaded from environment variables and .env."""
 
+import secrets
 from functools import lru_cache
 from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_DEFAULT_SECRETS = {
+    "dev-insecure-change-me-32-bytes-minimum!!",
+    "changeme",
+    "secret",
+}
 
 
 class Settings(BaseSettings):
@@ -28,7 +35,7 @@ class Settings(BaseSettings):
     static_dir: Path | None = None
 
     # Security & Auth
-    secret_key: str = Field(default="dev-insecure-change-me-32-bytes-minimum!!")
+    secret_key: str = Field(default="")
     session_cookie_name: str = "aos_session"
     session_ttl_seconds: int = 60 * 60 * 24 * 180  # 180 days with sliding renewal
     cookie_secure: bool = False  # True behind HTTPS Caddy/Nginx in production
@@ -42,6 +49,7 @@ class Settings(BaseSettings):
     nim_stream_idle_timeout_s: float = 300.0
     nim_total_timeout_s: float = 360.0
     sse_heartbeat_interval_s: float = 15.0
+    nim_min_request_interval_s: float = 1.65
 
     # Periodic latency ranking probe (RPM-safe defaults)
     enable_latency_probe: bool = True
@@ -70,10 +78,22 @@ class Settings(BaseSettings):
     expose_debug_context_stats: bool = True
 
 
+def validate_runtime_security(settings: Settings) -> Settings:
+    """Enforce strong SECRET_KEY in production; mint ephemeral key for dev/test if unset."""
+    raw = (settings.secret_key or "").strip()
+    if not raw or len(raw) < 32 or raw in _INSECURE_DEFAULT_SECRETS:
+        if settings.environment.strip().lower() == "production":
+            raise RuntimeError(
+                "SECRET_KEY must be set to a random value >= 32 chars in production (check .env)."
+            )
+        settings.secret_key = secrets.token_urlsafe(48)
+    return settings
+
+
 @lru_cache
 def get_settings() -> Settings:
     """Return cached settings instance and ensure data directories exist."""
-    settings = Settings()
+    settings = validate_runtime_security(Settings())
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     settings.workspace_dir.mkdir(parents=True, exist_ok=True)

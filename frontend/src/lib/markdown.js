@@ -55,9 +55,23 @@ export function decodeUtf8Base64(b64) {
   }
 }
 
-export function buildSandboxedSrcdoc(rawSource, isDark, frameId) {
+function generateCspNonce() {
+  if (globalThis.crypto?.getRandomValues) {
+    const buf = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(buf);
+    return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`;
+}
+
+export function buildSandboxedSrcdoc(rawSource, isDark, frameId, parentOrigin = '') {
   const safeId = JSON.stringify(String(frameId || ''));
-  const cspMeta = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;">`;
+  const nonce = generateCspNonce();
+  const safeTargetOrigin =
+    /^https?:\/\/[^/\s'"]+$/i.test(String(parentOrigin || '').trim())
+      ? String(parentOrigin).trim()
+      : 'null';
+  const cspMeta = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;">`;
   const themeStyle = `<style>
     :root {
       color-scheme: ${isDark ? 'dark' : 'light'};
@@ -93,11 +107,16 @@ export function buildSandboxedSrcdoc(rawSource, isDark, frameId) {
     }
     button:hover { border-color: var(--accent); }
   </style>`;
-  const bridgeScript = `<script>
+  const bridgeScript = `<script nonce="${nonce}">
     (function () {
       var fid = ${safeId};
+      var targetOrigin = ${JSON.stringify(safeTargetOrigin)};
       function send(type, payload) {
-        try { window.parent.postMessage(Object.assign({ type: type, frameId: fid }, payload), '*'); } catch (e) {}
+        try {
+          if (targetOrigin !== 'null') {
+            window.parent.postMessage(Object.assign({ type: type, frameId: fid }, payload), targetOrigin);
+          }
+        } catch (e) {}
       }
       ['log', 'info', 'warn', 'error'].forEach(function (lvl) {
         var orig = console[lvl];

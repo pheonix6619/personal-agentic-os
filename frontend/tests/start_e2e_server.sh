@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP_DATA="$(mktemp -d)"
 trap 'rm -rf "$TMP_DATA"' EXIT
 
+export ENVIRONMENT="test"
 export AOS_ENV="test"
 export SECRET_KEY="e2e-test-secret-key-minimum-32-chars-long"
 export DATA_DIR="$TMP_DATA"

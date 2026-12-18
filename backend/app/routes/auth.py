@@ -474,8 +474,10 @@ async def save_user_api_key(
 
     await record_audit_log(settings, user.user_id, "auth.api_key.save", "success", resource=masked)
     shared_client: httpx.AsyncClient | None = getattr(request.app.state, "http_client", None)
-    if shared_client is not None:
-        asyncio.create_task(probe_all_working_models(settings, shared_client, api_key=candidate))
+    if shared_client is not None and body.validate_key:
+        asyncio.create_task(
+            probe_all_working_models(settings, shared_client, api_key=candidate, user_id=user.user_id)
+        )
     return {"ok": True, **key_summary}
 
 

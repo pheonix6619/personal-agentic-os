@@ -1,6 +1,5 @@
 """Model Capability Registry, Circuit Breaker State, and RPM-Safe Latency Ranking."""
 
-import asyncio
 import json
 import time
 import uuid
@@ -853,6 +852,9 @@ async def probe_next_stale_model(
         "stream": False,
     }
     try:
+        from .gateway import acquire_nim_rate_slot
+
+        await acquire_nim_rate_slot(settings)
         resp = await client.post(url, headers=headers, json=payload, timeout=15.0)
         elapsed_ms = max(1, int((time.monotonic() - t0) * 1000))
         if resp.status_code == 200:
@@ -958,9 +960,10 @@ async def probe_all_working_models(
     url = f"{settings.nvidia_base_url.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {effective_key}", "Content-Type": "application/json"}
 
-    for idx, m in enumerate(candidates):
-        if idx > 0:
-            await asyncio.sleep(0.25)
+    for _idx, m in enumerate(candidates):
+        from .gateway import acquire_nim_rate_slot
+
+        await acquire_nim_rate_slot(settings)
         t0 = time.monotonic()
         try:
             resp = await client.post(

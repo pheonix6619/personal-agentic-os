@@ -13,6 +13,7 @@ import httpx
 from .config import Settings
 from .context_manager import assemble_context, estimate_tokens
 from .db import get_db
+from .gateway import acquire_nim_rate_slot
 from .models_registry import (
     diagnose_model_unavailability,
     record_model_failure,
@@ -501,6 +502,7 @@ async def run_agent_task(
             if active_tools:
                 req_payload["tools"] = active_tools
                 req_payload["tool_choice"] = "auto"
+            await acquire_nim_rate_slot(settings)
             resp = await http_client.post(
                 url,
                 headers=headers,
@@ -747,6 +749,7 @@ async def run_agent_task(
                 "content": "Tool step budget reached. Provide the clearest final answer now using the observations gathered so far, without calling more tools.",
             },
         ]
+        await acquire_nim_rate_slot(settings)
         synth_resp = await http_client.post(
             url,
             headers=headers,

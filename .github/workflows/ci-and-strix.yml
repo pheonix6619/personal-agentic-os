@@ -152,17 +152,29 @@ jobs:
             echo "ERROR: Set secrets.LLM_API_KEY or secrets.NVIDIA_API_KEY to run Strix pre-deploy scan."
             exit 1
           fi
-      - name: Install Strix CLI
+      - name: Install Strix CLI & NIM throttle proxy deps
         run: |
+          python3 -m pip install --quiet httpx starlette uvicorn
           curl -sSL https://strix.ai/install | bash
           echo "$HOME/.strix/bin" >> "$GITHUB_PATH"
-      - name: Run headless Strix pentest scan
+      - name: Run headless Strix pentest scan (with 1.65s NIM rate limiter)
         env:
           STRIX_LLM: ${{ vars.STRIX_LLM || 'openai/nvidia/nemotron-3-ultra-550b-a55b' }}
-          LLM_API_BASE: ${{ vars.LLM_API_BASE || 'https://integrate.api.nvidia.com/v1' }}
+          LLM_API_BASE: ${{ vars.LLM_API_BASE || 'http://127.0.0.1:4100/v1' }}
           STRIX_API_TYPE: ${{ vars.STRIX_API_TYPE || 'chat_completions' }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY || secrets.NVIDIA_API_KEY }}
+          NIM_MIN_INTERVAL_S: "1.65"
         run: |
+          python3 scripts/nim_throttle_proxy.py &
+          PROXY_PID=$!
+          trap 'kill "$PROXY_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:4100/healthz >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:4100/healthz
           strix -n -t ./ --scan-mode ${{ github.event.inputs.scan_mode || 'quick' }} --max-budget 10 --instruction "Focus on FastAPI auth, SSRF, SQLi, subprocess/bwrap isolation, and Svelte XSS sanitization."
       - name: Upload Strix audit artifacts
         if: always()
