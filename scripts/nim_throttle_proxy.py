@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 import httpx
@@ -109,20 +110,20 @@ async def proxy_request(request: Request) -> Response:
     )
 
 
-async def _on_startup() -> None:
+@asynccontextmanager
+async def lifespan(_app: Starlette) -> AsyncIterator[None]:
     global _client
     _client = httpx.AsyncClient(
         http2=False,
         timeout=httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0),
         limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
     )
-
-
-async def _on_shutdown() -> None:
-    global _client
-    if _client is not None:
-        await _client.aclose()
-        _client = None
+    try:
+        yield
+    finally:
+        if _client is not None:
+            await _client.aclose()
+            _client = None
 
 
 app = Starlette(
@@ -130,8 +131,7 @@ app = Starlette(
         Route("/healthz", healthz, methods=["GET"]),
         Route("/{path:path}", proxy_request, methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     ],
-    on_startup=[_on_startup],
-    on_shutdown=[_on_shutdown],
+    lifespan=lifespan,
 )
 
 
