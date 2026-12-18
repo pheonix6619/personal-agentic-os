@@ -27,7 +27,7 @@ val defaultServerUrl: String = localProps.getProperty("AOS_DEFAULT_SERVER_URL")?
 
 android {
     namespace = "com.agenticos.app"
-    compileSdk = 37
+    compileSdk = (findProperty("aosCompileSdk")?.toString()?.toIntOrNull() ?: 37)
     buildToolsVersion = "36.0.0"
 
     defaultConfig {

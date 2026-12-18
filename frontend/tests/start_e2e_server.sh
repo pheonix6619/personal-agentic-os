@@ -8,7 +8,10 @@ trap 'rm -rf "$TMP_DATA"' EXIT
 export AOS_ENV="test"
 export SECRET_KEY="e2e-test-secret-key-minimum-32-chars-long"
 export DATA_DIR="$TMP_DATA"
-export FRONTEND_DIST_DIR="$ROOT_DIR/frontend/dist"
+export DB_PATH="$TMP_DATA/agentic_os.db"
+export UPLOADS_DIR="$TMP_DATA/uploads"
+export WORKSPACE_DIR="$TMP_DATA/workspace"
+export STATIC_DIR="$ROOT_DIR/frontend/dist"
 export ALLOW_REGISTRATION="true"
 
 cd "$ROOT_DIR/backend"
