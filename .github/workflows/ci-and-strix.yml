@@ -94,16 +94,17 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "17"
-      - name: Install Android SDK 36 & Build Tools 36
+      - name: Install Android SDK 37 (Preview/Stable) & Build Tools 36
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          SDK_MGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_MGR" --licenses >/dev/null || true
+          "$SDK_MGR" --channel=3 "platforms;android-37" "build-tools;36.0.0" || "$SDK_MGR" --channel=1 "platforms;android-37" "build-tools;36.0.0" || "$SDK_MGR" "platforms;android-36" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Run unit tests & compile Compose UI tests
         working-directory: android
         run: |
           chmod +x gradlew 2>/dev/null || true
-          ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin -PaosCompileSdk=36 --no-daemon || gradle :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin -PaosCompileSdk=36 --no-daemon
+          ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon || gradle :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon
       - name: Upload Android unit test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -162,7 +163,7 @@ jobs:
           STRIX_API_TYPE: ${{ vars.STRIX_API_TYPE || 'chat_completions' }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY || secrets.NVIDIA_API_KEY }}
         run: |
-          strix -n -t ./ --scan-mode ${{ github.event.inputs.scan_mode || 'quick' }} --max-budget 10
+          strix -n -t ./ --scan-mode ${{ github.event.inputs.scan_mode || 'quick' }} --max-budget 10 --instruction "Focus on FastAPI auth, SSRF, SQLi, subprocess/bwrap isolation, and Svelte XSS sanitization."
       - name: Upload Strix audit artifacts
         if: always()
         uses: actions/upload-artifact@v4

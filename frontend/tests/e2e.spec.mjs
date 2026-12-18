@@ -10,13 +10,13 @@ test.describe('Personal Agentic OS Web PWA E2E', () => {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /Personal Agentic OS/i })).toBeVisible();
 
-    await page.getByPlaceholder(/username/i).fill('e2e_owner');
-    await page.getByPlaceholder(/^password/i).first().fill('StrongPass123!');
-    const confirmInput = page.getByPlaceholder(/confirm/i);
+    await page.locator('#u').fill('e2e_owner');
+    await page.locator('#p').fill('StrongPass123!');
+    const confirmInput = page.locator('#pc');
     if (await confirmInput.isVisible()) {
       await confirmInput.fill('StrongPass123!');
     }
-    await page.getByRole('button', { name: /create owner|sign up|register|initialize/i }).first().click();
+    await page.locator('form button[type="submit"]').click();
 
     await expect(page.getByRole('textbox', { name: /message input/i })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: 'Think' })).toBeVisible();
