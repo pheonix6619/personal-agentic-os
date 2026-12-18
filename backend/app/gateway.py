@@ -24,7 +24,7 @@ from .models_registry import (
     select_model_for_request,
 )
 from .policy import evaluate_tool_policy
-from .security import record_audit_log, resolve_user_nvidia_api_key, utc_now_iso
+from .security import resolve_user_nvidia_api_key, utc_now_iso
 from .tools import (
     ToolContext,
     clean_tool_output_preview,

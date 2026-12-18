@@ -325,8 +325,6 @@ async def select_conversation_branch(
                 ) as cur:
                     children = await cur.fetchall()
                 next_frontier: list[str] = []
-                # Pick lowest active/first child per parent when restoring subtree
-                by_parent: dict[str, str] = {}
                 for ch in children:
                     if ch["id"] in seen_ids:
                         continue

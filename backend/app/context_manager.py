@@ -399,7 +399,7 @@ async def assemble_context(
         layers.append(doc_block)
         doc_text_for_tokens = doc_block
 
-    system_prompt = "\n\n".join(l for l in layers if l and l.strip())
+    system_prompt = "\n\n".join(layer for layer in layers if layer and layer.strip())
     sys_tokens = estimate_tokens(system_prompt)
     mem_tokens = estimate_tokens(mem_block)
     doc_tokens = estimate_tokens(doc_text_for_tokens)

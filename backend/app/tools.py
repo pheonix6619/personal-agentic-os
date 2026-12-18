@@ -6,7 +6,6 @@ import os
 import re
 import resource
 import shutil
-import subprocess
 import sysconfig
 import time
 import uuid
@@ -26,7 +25,7 @@ from .config import Settings
 from .context_manager import retrieve_relevant_document_chunks
 from .db import get_db
 from .memory import list_memories, upsert_memory
-from .security import utc_now_iso
+from .security import utc_now_iso, validate_external_url
 from .web_reach import reach_fetch, reach_fetch_batch, reach_search
 
 # Serialize memory-spiky document compilation and sandbox invocations.

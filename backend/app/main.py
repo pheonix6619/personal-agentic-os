@@ -14,7 +14,7 @@ from slowapi.errors import RateLimitExceeded
 from .cleanup import cleanup_expired_files
 from .config import Settings, get_settings
 from .db import init_db
-from .models_registry import DEFAULT_MODELS, list_ranked_models, probe_next_stale_model, seed_default_models
+from .models_registry import probe_next_stale_model, seed_default_models
 from .routes import auth, conversations, extensions, files, health, memory, models, ota, personas, tasks, workspace
 from .security import limiter
 

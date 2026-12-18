@@ -1,12 +1,10 @@
 """Agentic Execution Harness: Plan -> Act -> Observe -> Verify with SQLite Checkpoints & HITL."""
 
-import asyncio
 import json
 import mimetypes
 import re
 import time
 import uuid
-from pathlib import Path
 from typing import Any, AsyncIterator
 from urllib.parse import quote
 

@@ -1,6 +1,5 @@
 """Unit and integration tests for Auth, CSRF, SSRF, Media Compression, Latency Ranking, and SSE."""
 
-import asyncio
 import io
 import json
 from pathlib import Path
@@ -1116,7 +1115,6 @@ async def test_session_180_day_ttl_and_sliding_renewal_on_me(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_pdf_upload_digest_and_pre_deletion_image_pdf_archival(tmp_path: Path) -> None:
-    import shutil
     import time
     typst = pytest.importorskip("typst")
     from app.cleanup import cleanup_expired_files
@@ -1213,7 +1211,6 @@ async def test_pdf_upload_digest_and_pre_deletion_image_pdf_archival(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_drawsvg_video_tool_renders_animated_svg_in_sandbox(tmp_path: Path) -> None:
-    import importlib.util
     import importlib.util
     import shutil
     from app.policy import evaluate_tool_policy

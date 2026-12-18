@@ -56,8 +56,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         working-directory: frontend
         run: npm install
@@ -96,10 +94,16 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - name: Run unit tests
+      - name: Install Android SDK 37 & Build Tools 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run unit tests & compile Compose UI tests
         working-directory: android
-        run: chmod +x gradlew 2>/dev/null || true; ./gradlew testDebugUnitTest --no-daemon || gradle testDebugUnitTest --no-daemon
+        run: |
+          chmod +x gradlew 2>/dev/null || true
+          ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon || gradle :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon
       - name: Upload Android unit test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -148,7 +152,9 @@ jobs:
             exit 1
           fi
       - name: Install Strix CLI
-        run: curl -sSL https://strix.ai/install | bash
+        run: |
+          curl -sSL https://strix.ai/install | bash
+          echo "$HOME/.strix/bin" >> "$GITHUB_PATH"
       - name: Run headless Strix pentest scan
         env:
           STRIX_LLM: ${{ vars.STRIX_LLM || 'openai/nvidia/nemotron-3-ultra-550b-a55b' }}
