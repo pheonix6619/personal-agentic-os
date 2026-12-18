@@ -153,9 +153,12 @@ jobs:
             exit 1
           fi
       - name: Install Strix CLI & NIM throttle proxy deps
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 -m pip install --quiet httpx starlette uvicorn
-          curl -sSL https://strix.ai/install | bash
+          STRIX_VER="$(gh api repos/usestrix/strix/releases/latest --jq '.tag_name' 2>/dev/null | sed 's/^v//' || true)"
+          VERSION="${STRIX_VER:-1.8.1}" bash -c "$(curl -fsSL https://strix.ai/install)"
           echo "$HOME/.strix/bin" >> "$GITHUB_PATH"
       - name: Run headless Strix pentest scan (with 1.65s NIM rate limiter)
         env:
