@@ -7,6 +7,10 @@ Versioning rule:
 ## [Planned / Next Update — 2.1.0]
 - **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (postponed from `2.0.4`).
 
+## [2.0.9] - 2026-12-19 (`versionCode = 24` · +1 increment)
+1. **Extended STT Pause Tolerance (`OnDeviceVoiceCoordinator`):**
+   - Configured `EndpointConfig` (`rule1=6.0s`, `rule2=3.8s`) on `OnlineRecognizer` (`Streaming Zipformer`) and `EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS = 4500L` / `POSSIBLY_COMPLETE = 4000L` on Android `SpeechRecognizer` so brief pauses while speaking no longer exit mid-sentence.
+
 ## [2.0.8] - 2026-12-19 (`versionCode = 23` · +1 increment)
 1. **Google Keyboard-Style Live Word-by-Word STT Restoration (`OnDeviceVoiceCoordinator`, `AosComposerDock`, `PreferencesStore`, `VoiceModels`):**
    - Restored live parallel word-by-word transcription directly inside the `Ask anything...` composer input box as you speak (`livePromptPreview`), so words appear instantaneously rather than buffering silently until Done.

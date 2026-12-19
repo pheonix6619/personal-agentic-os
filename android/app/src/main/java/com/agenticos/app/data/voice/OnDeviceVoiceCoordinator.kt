@@ -30,6 +30,8 @@ import com.agenticos.app.domain.model.VoiceLanguage
 import com.agenticos.app.domain.model.VoiceModelArch
 import com.agenticos.app.domain.model.VoiceModelCatalog
 import com.agenticos.app.domain.model.VoicePreferences
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -226,11 +228,11 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             installedTtsSpec != null &&
             hasMemoryHeadroomForModel(installedTtsSpec.ramMb)
 
-        if (useSherpa && installedTtsSpec != null) {
+        if (useSherpa) {
             speakWithSherpaTts(
                 messageId,
                 segments,
-                prefs.copy(activeTtsModelId = installedTtsSpec.id),
+                prefs.copy(activeTtsModelId = installedTtsSpec!!.id),
                 profile,
                 installedTtsSpec.arch,
             )
@@ -367,6 +369,9 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 6000L)
                 if (wantOfflineApi) {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
@@ -733,6 +738,11 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                     provider = "cpu",
                     debug = false,
                 )
+                val endpointCfg = EndpointConfig(
+                    rule1 = EndpointRule(false, 6.0f, 0.0f),
+                    rule2 = EndpointRule(true, 3.8f, 0.0f),
+                    rule3 = EndpointRule(false, 0.0f, 45.0f),
+                )
                 val hotwordsPath = prepareBpeHotwordsFile(File(tokensPath), extraHotwords)
                 sherpaOnlineRecognizer = if (hotwordsPath != null) {
                     runCatching {
@@ -740,6 +750,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                             null,
                             OnlineRecognizerConfig(
                                 modelConfig = onlineModelCfg,
+                                endpointConfig = endpointCfg,
                                 enableEndpoint = true,
                                 decodingMethod = "modified_beam_search",
                                 maxActivePaths = 4,
@@ -752,6 +763,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                             null,
                             OnlineRecognizerConfig(
                                 modelConfig = onlineModelCfg,
+                                endpointConfig = endpointCfg,
                                 enableEndpoint = true,
                                 decodingMethod = "modified_beam_search",
                                 maxActivePaths = 4,
@@ -763,6 +775,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                         null,
                         OnlineRecognizerConfig(
                             modelConfig = onlineModelCfg,
+                            endpointConfig = endpointCfg,
                             enableEndpoint = true,
                             decodingMethod = "modified_beam_search",
                             maxActivePaths = 4,
