@@ -121,7 +121,7 @@ data class VoicePreferences(
     val autoSpeakReplies: Boolean = false,
     val preferOfflineSystemStt: Boolean = true,
     val selectedSystemVoiceName: String = "",
-    val activeSttModelId: String = "zipformer_en_2023_int8",
+    val activeSttModelId: String = "zipformer_en_in_int8",
     val activeTtsModelId: String = "kokoro_multi_lang_int8",
     val personaVoiceOverrides: Map<String, PersonaVoiceProfile> = emptyMap(),
 ) {
@@ -228,7 +228,7 @@ object VoiceModelCatalog {
             sizeMb = 29,
             ramMb = 180,
             license = "MIT",
-            description = "Smallest practical English ASR bundle (~28.5 MB) optimized for mobile CPUs.",
+            description = "Smallest practical English ASR bundle (~28.5 MB); offline batch (transcribes when tapping Done).",
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2",
         ),
         VoiceModelSpec(
@@ -241,7 +241,7 @@ object VoiceModelCatalog {
             sizeMb = 153,
             ramMb = 350,
             license = "MIT",
-            description = "Selective int8 Whisper Base English weights (~153 MB) paired with Silero VAD for crisp dictation & punctuation.",
+            description = "Selective int8 Whisper Base English (~153 MB); high accuracy offline batch (transcribes when tapping Done).",
             files = listOf(
                 VoiceModelFileSpec(
                     relativePath = "base.en-encoder.int8.onnx",

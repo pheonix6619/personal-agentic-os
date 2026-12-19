@@ -139,10 +139,11 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         stopSpeaking()
         idleUnloadJob?.cancel()
 
-        val sherpaAvailable = modelManager.isInstalled(prefs.activeSttModelId)
-        val useSherpa = (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && sherpaAvailable) ||
-            (prefs.sttEngine == VoiceEngineType.SYSTEM_ON_DEVICE && !SpeechRecognizer.isRecognitionAvailable(context) && sherpaAvailable)
-        if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && !sherpaAvailable) {
+        val sherpaStreamingId = findInstalledStreamingSttId(prefs.activeSttModelId)
+        val sherpaSelectedInstalled = modelManager.isInstalled(prefs.activeSttModelId)
+        val useSherpa = (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && sherpaSelectedInstalled) ||
+            (prefs.sttEngine == VoiceEngineType.SYSTEM_ON_DEVICE && !SpeechRecognizer.isRecognitionAvailable(context) && sherpaStreamingId != null)
+        if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && !sherpaSelectedInstalled) {
             _status.update {
                 it.copy(
                     sttState = SttSessionState.ERROR,
@@ -162,7 +163,8 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             )
         }
         if (useSherpa) {
-            startSherpaListening(prefs, extraHotwords, onFinalText)
+            val targetId = if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX) prefs.activeSttModelId else (sherpaStreamingId ?: prefs.activeSttModelId)
+            startSherpaListening(prefs.copy(activeSttModelId = targetId), extraHotwords, onFinalText)
         } else {
             startSystemListening(prefs, extraHotwords, allowRetry = true, flipRecognizerMode = false, onFinalText = onFinalText)
         }
@@ -218,15 +220,20 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         idleUnloadJob?.cancel()
 
         val hasTelugu = prefs.language == VoiceLanguage.TE_IN || segments.any { containsTeluguScript(it.text) }
-        val activeTtsSpec = VoiceModelCatalog.byId(prefs.activeTtsModelId)
+        val installedTtsSpec = findInstalledTtsSpec(prefs.activeTtsModelId)
         val useSherpa = prefs.ttsEngine == VoiceEngineType.SHERPA_ONNX &&
             !hasTelugu &&
-            activeTtsSpec != null &&
-            modelManager.isInstalled(prefs.activeTtsModelId) &&
-            hasMemoryHeadroomForModel(activeTtsSpec.ramMb)
+            installedTtsSpec != null &&
+            hasMemoryHeadroomForModel(installedTtsSpec.ramMb)
 
-        if (useSherpa) {
-            speakWithSherpaTts(messageId, segments, prefs, profile, activeTtsSpec!!.arch)
+        if (useSherpa && installedTtsSpec != null) {
+            speakWithSherpaTts(
+                messageId,
+                segments,
+                prefs.copy(activeTtsModelId = installedTtsSpec.id),
+                profile,
+                installedTtsSpec.arch,
+            )
         } else {
             speakWithSystemTts(messageId, segments, prefs, profile)
         }
@@ -247,7 +254,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
     }
 
     fun refreshSystemVoices() {
-        ensureSystemTts { tts ->
+        ensureSystemTts(onError = {}) { tts ->
             val names = runCatching {
                 tts.voices?.map { it.name }?.sorted()?.take(40) ?: emptyList()
             }.getOrDefault(emptyList())
@@ -269,6 +276,16 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             sherpaLoadedTtsId = null
             sherpaLoadedTtsArch = null
         }
+    }
+
+    private fun findInstalledStreamingSttId(preferredId: String): String? {
+        val preferred = VoiceModelCatalog.byId(preferredId)
+        if (preferred?.arch == VoiceModelArch.STREAMING_ZIPFORMER && modelManager.isInstalled(preferred.id)) {
+            return preferred.id
+        }
+        return VoiceModelCatalog.models.firstOrNull {
+            it.arch == VoiceModelArch.STREAMING_ZIPFORMER && modelManager.isInstalled(it.id)
+        }?.id
     }
 
     private fun releaseNativeSttOnly() {
@@ -312,12 +329,9 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         scope.launch(Dispatchers.Main) {
             systemRecognizerReady = false
             runCatching {
-                systemRecognizer?.cancel()
                 systemRecognizer?.destroy()
                 systemRecognizer = null
             }
-            // Brief settle pause prevents Android AudioHAL / binder race causing ERROR_CLIENT (code 5) after TTS or previous mic stop
-            delay(140L)
             if (_status.value.sttState != SttSessionState.LISTENING) return@launch
 
             val wantOfflineApi = if (flipRecognizerMode) !prefs.preferOfflineSystemStt else prefs.preferOfflineSystemStt
@@ -334,14 +348,15 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             }.getOrNull()
 
             if (recognizer == null) {
-                if (modelManager.isInstalled(prefs.activeSttModelId)) {
-                    startSherpaListening(prefs, extraHotwords, onFinalText)
+                val streamingId = findInstalledStreamingSttId(prefs.activeSttModelId)
+                if (streamingId != null) {
+                    startSherpaListening(prefs.copy(activeSttModelId = streamingId), extraHotwords, onFinalText)
                 } else {
                     _status.update {
                         it.copy(
                             sttState = SttSessionState.ERROR,
                             amplitudeLevel = 0f,
-                            errorMessage = "System speech service unavailable. Download Streaming Zipformer EN in Settings -> Voice & Speech.",
+                            errorMessage = "System speech service unavailable. Download Streaming Zipformer Indian-EN in Settings -> Voice & Speech.",
                         )
                     }
                 }
@@ -382,12 +397,13 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                         startSystemListening(prefs, extraHotwords, allowRetry = false, flipRecognizerMode = true, onFinalText = onFinalText)
                         return
                     }
-                    if ((error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_NETWORK) &&
-                        modelManager.isInstalled(prefs.activeSttModelId)
-                    ) {
-                        _status.update { it.copy(sttState = SttSessionState.LISTENING, partialTranscript = "", errorMessage = null) }
-                        startSherpaListening(prefs, extraHotwords, onFinalText)
-                        return
+                    if ((error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_NETWORK)) {
+                        val streamingId = findInstalledStreamingSttId(prefs.activeSttModelId)
+                        if (streamingId != null) {
+                            _status.update { it.copy(sttState = SttSessionState.LISTENING, partialTranscript = "", errorMessage = null) }
+                            startSherpaListening(prefs.copy(activeSttModelId = streamingId), extraHotwords, onFinalText)
+                            return
+                        }
                     }
                     val msg = when (error) {
                         SpeechRecognizer.ERROR_AUDIO -> "Audio capture error."
@@ -539,17 +555,15 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                     }
 
                     if (onlineRec != null && onlineStream != null) {
-                        if (vad == null || speechHangover > 0) {
-                            onlineStream.acceptWaveform(floats, sampleRate)
-                            while (onlineRec.isReady(onlineStream)) {
-                                onlineRec.decode(onlineStream)
-                            }
-                            val partial = onlineRec.getResult(onlineStream).text.trim()
-                            if (partial.isNotBlank()) {
-                                _status.update { it.copy(partialTranscript = partial) }
-                                if (onlineRec.isEndpoint(onlineStream)) {
-                                    break
-                                }
+                        onlineStream.acceptWaveform(floats, sampleRate)
+                        while (onlineRec.isReady(onlineStream)) {
+                            onlineRec.decode(onlineStream)
+                        }
+                        val partial = onlineRec.getResult(onlineStream).text.trim()
+                        if (partial.isNotBlank()) {
+                            _status.update { it.copy(partialTranscript = partial) }
+                            if (onlineRec.isEndpoint(onlineStream)) {
+                                break
                             }
                         }
                     } else if (vad == null || speechHangover > 0 || peak > 0.04f) {
@@ -861,7 +875,29 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         profile: PersonaVoiceProfile,
     ) {
         _status.update { it.copy(ttsState = TtsPlaybackState.SPEAKING, speakingMessageId = messageId, errorMessage = null) }
-        ensureSystemTts { tts ->
+        ensureSystemTts(
+            onError = {
+                val hasTelugu = prefs.language == VoiceLanguage.TE_IN || segments.any { containsTeluguScript(it.text) }
+                val fallbackSpec = if (!hasTelugu) findInstalledTtsSpec(prefs.activeTtsModelId) else null
+                if (fallbackSpec != null && hasMemoryHeadroomForModel(fallbackSpec.ramMb)) {
+                    speakWithSherpaTts(
+                        messageId,
+                        segments,
+                        prefs.copy(activeTtsModelId = fallbackSpec.id),
+                        profile,
+                        fallbackSpec.arch,
+                    )
+                } else {
+                    _status.update {
+                        it.copy(
+                            ttsState = TtsPlaybackState.ERROR,
+                            speakingMessageId = null,
+                            errorMessage = "System TTS unavailable. Download Kokoro or Piper in Settings -> Voice & Speech.",
+                        )
+                    }
+                }
+            },
+        ) { tts ->
             val hasTelugu = prefs.language == VoiceLanguage.TE_IN || segments.any { containsTeluguScript(it.text) }
             val locale = when {
                 hasTelugu -> Locale.forLanguageTag("te-IN")
@@ -1036,7 +1072,17 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         sherpaLoadedTtsArch = arch
     }
 
-    private fun ensureSystemTts(onReady: (TextToSpeech) -> Unit) {
+    private fun findInstalledTtsSpec(preferredId: String) =
+        VoiceModelCatalog.byId(preferredId)?.takeIf {
+            it.kind == com.agenticos.app.domain.model.VoiceModelKind.TTS && modelManager.isInstalled(it.id)
+        } ?: VoiceModelCatalog.models.firstOrNull {
+            it.kind == com.agenticos.app.domain.model.VoiceModelKind.TTS && modelManager.isInstalled(it.id)
+        }
+
+    private fun ensureSystemTts(
+        onError: () -> Unit = {},
+        onReady: (TextToSpeech) -> Unit,
+    ) {
         val existing = systemTts
         if (existing != null && systemTtsReady) {
             onReady(existing)
@@ -1049,13 +1095,10 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                     systemTtsReady = true
                     instance?.let(onReady)
                 } else {
-                    _status.update {
-                        it.copy(
-                            ttsState = TtsPlaybackState.ERROR,
-                            speakingMessageId = null,
-                            errorMessage = "System TTS engine initialization failed.",
-                        )
-                    }
+                    systemTtsReady = false
+                    runCatching { instance?.shutdown() }
+                    if (systemTts === instance) systemTts = null
+                    onError()
                 }
             }
             systemTts = instance

@@ -7,6 +7,13 @@ Versioning rule:
 ## [Planned / Next Update — 2.1.0]
 - **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (postponed from `2.0.4`).
 
+## [2.0.8] - 2026-12-19 (`versionCode = 23` · +1 increment)
+1. **Google Keyboard-Style Live Word-by-Word STT Restoration (`OnDeviceVoiceCoordinator`, `AosComposerDock`, `PreferencesStore`, `VoiceModels`):**
+   - Restored live parallel word-by-word transcription directly inside the `Ask anything...` composer input box as you speak (`livePromptPreview`), so words appear instantaneously rather than buffering silently until Done.
+   - Blocked `SpeechRecognizer` errors from silently falling back to batch offline `Whisper`/`Moonshine` (`OfflineRecognizer`); restored `v2.0.0`'s direct `startSystemListening` + streaming-only `Streaming Zipformer` fallback (`zipformer_en_in_int8` default) and removed `Silero VAD` frame-gating on `OnlineRecognizer` while keeping `Kokoro v1.0 Multi-Voice` TTS intact.
+2. **TTS System-Init Fallback (`OnDeviceVoiceCoordinator`):**
+   - Cleaned up broken failed `TextToSpeech` instances (`shutdown()` + null reset) and added automatic fallback to installed local Sherpa TTS (`Kokoro` / `Piper`) when Android System TTS fails to initialize.
+
 ## [2.0.7] - 2026-12-19 (`versionCode = 22` · +2 increments)
 1. **Stop / Concurrency Race Fix (`gateway.py`, `conversations.py`, `tasks.py`, `WorkspaceViewModel`, `App.svelte`):**
    - Replaced fire-and-forget cancellation with `cancel_and_wait_turn`, ensuring `POST /cancel` awaits producer cleanup and releases per-user active turn slots (`release_user_nim_turn`) before returning.

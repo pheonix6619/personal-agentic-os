@@ -262,6 +262,12 @@ fun AosComposerDock(
                 }
             }
 
+            val isActivelySpeaking = voiceSttState == SttSessionState.LISTENING || voiceSttState == SttSessionState.PROCESSING
+            val livePromptPreview = if (isActivelySpeaking && partialTranscript.isNotBlank()) {
+                if (promptText.isBlank()) partialTranscript else "${promptText.trimEnd()} $partialTranscript"
+            } else {
+                promptText
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -270,8 +276,13 @@ fun AosComposerDock(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 BasicTextField(
-                    value = promptText,
-                    onValueChange = onPromptChange,
+                    value = livePromptPreview,
+                    onValueChange = { next ->
+                        if (!isActivelySpeaking) {
+                            onPromptChange(next)
+                        }
+                    },
+                    readOnly = isActivelySpeaking,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
@@ -282,7 +293,7 @@ fun AosComposerDock(
                         .defaultMinSize(minHeight = 24.dp)
                         .tapOnlyFocus(),
                     decorationBox = { innerTextField ->
-                        if (promptText.isEmpty()) {
+                        if (livePromptPreview.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.composer_hint),
                                 style = MaterialTheme.typography.bodyLarge,
