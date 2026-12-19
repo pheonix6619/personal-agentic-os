@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import logging
 import re
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -12,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..config import Settings, get_settings
-from ..context_manager import assemble_context
+from ..context_manager import _INTENT_AGENT_RE, assemble_context
 from ..db import get_db
 from ..doc_digest import distill_image_to_markdown, find_existing_digest_for_attachment
 from ..gateway import (
@@ -31,11 +33,24 @@ from ..security import AuthenticatedUser, get_current_user, limiter, utc_now_iso
 from .extensions import load_user_extensions
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
+_logger = logging.getLogger("agenticos.conversations")
+_background_tasks: set[asyncio.Task[Any]] = set()
 
-_AGENT_INTENT_RE = re.compile(
-    r"\b(generate\s+.*\b(pdf|xlsx|docx)|create\s+.*\b(pdf|xlsx|docx|project|repo)|run_python|run_shell|workspace_write|workspace_git|multi[- ]step|autonomous)\b",
-    re.IGNORECASE,
-)
+
+def _spawn_background_task(coro: Any, label: str) -> None:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+
+    def _on_done(done_task: asyncio.Task[Any]) -> None:
+        _background_tasks.discard(done_task)
+        if not done_task.cancelled():
+            exc = done_task.exception()
+            if exc is not None:
+                _logger.warning("Background task '%s' failed: %s", label, exc)
+
+    task.add_done_callback(_on_done)
+
+
 _TABLE_INTENT_RE = re.compile(
     r"\b(table|tabular|comparison\s+chart|compare\s+.*\btable|matrix|timetable|schedule|breakdown)\b",
     re.IGNORECASE,
@@ -451,7 +466,7 @@ async def stream_message(
                     release_user_nim_turn(user.user_id)
                     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Attachment {att_id} not found")
 
-        now_dt = __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
         selected_model = body.selected_model or conv["selected_model"]
         pinned_model_id = conv["pinned_model_id"]
@@ -506,7 +521,7 @@ async def stream_message(
         else:
             user_msg_id = str(uuid.uuid4())
             assistant_msg_id = str(uuid.uuid4())
-            assistant_iso = (now_dt + __import__("datetime").timedelta(microseconds=10)).isoformat()
+            assistant_iso = (now_dt + timedelta(microseconds=10)).isoformat()
             parent_msg_id: str | None = None
             branch_group_id = user_msg_id
             branch_index = 0
@@ -616,9 +631,9 @@ async def stream_message(
         ]
 
     http_client = request.app.state.http_client
-    user_ext = await load_user_extensions(settings, user.user_id)
+    user_ext = await load_user_extensions(settings, user.user_id, include_secrets=True)
     should_extract = should_extract_memory(prompt_text_for_memory)
-    needs_agent_hint = bool(_AGENT_INTENT_RE.search(prompt_text_for_memory or ""))
+    needs_agent_hint = bool(_INTENT_AGENT_RE.search(prompt_text_for_memory or ""))
     needs_mem_hint = bool(should_extract or _needs_core_profile(prompt_text_for_memory))
     needs_table_hint = bool(_TABLE_INTENT_RE.search(prompt_text_for_memory or ""))
     needs_quiz_hint = bool(user_ext.get("quiz_enabled", True) and _QUIZ_INTENT_RE.search(prompt_text_for_memory or ""))
@@ -816,6 +831,8 @@ async def stream_message(
             temperature=persona_temperature,
             enable_tools=bool(body.enable_tools),
             user_plugins=user_ext.get("plugins"),
+            user_mcp_servers=user_ext.get("mcp_servers"),
+            user_role=user.role,
             context_stats=ctx_bundle.stats,
         ).__aiter__()
 
@@ -837,20 +854,21 @@ async def stream_message(
                 yield _format_sse(ev["event"], ev["data"])
                 if ev["event"] == "done":
                     if body.persona_id:
-                        asyncio.create_task(
+                        _spawn_background_task(
                             apply_post_turn_evolution(
                                 settings=settings,
                                 user_id=user.user_id,
                                 persona_id=body.persona_id,
                                 user_text=prompt_text_for_memory,
-                            )
+                            ),
+                            "post_turn_evolution",
                         )
                     if should_extract:
                         recent_ctx = "\n".join(
                             f"{h.get('role', 'user')}: {(h.get('content_text') or '')[:240]}"
                             for h in history_rows[-4:]
                         )
-                        asyncio.create_task(
+                        _spawn_background_task(
                             extract_and_store_memories_async(
                                 settings=settings,
                                 client=http_client,
@@ -858,7 +876,8 @@ async def stream_message(
                                 conversation_id=conv_id,
                                 user_text=prompt_text_for_memory,
                                 recent_context=recent_ctx,
-                            )
+                            ),
+                            "extract_memories",
                         )
                     if current_turn_images:
                         async def _persist_image_digests() -> None:
@@ -884,10 +903,10 @@ async def stream_message(
                                         model_understanding=understanding,
                                         source_conversation_id=conv_id,
                                     )
-                            except Exception:
-                                pass
+                            except Exception as digest_exc:
+                                _logger.warning("Image digest persistence failed: %s", digest_exc)
 
-                        asyncio.create_task(_persist_image_digests())
+                        _spawn_background_task(_persist_image_digests(), "persist_image_digests")
                 next_task = asyncio.create_task(upstream_iter.__anext__())
         except Exception as exc:
             yield _format_sse(

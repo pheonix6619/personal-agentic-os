@@ -23,7 +23,9 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -31,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.AttachmentItem
+import com.agenticos.app.domain.model.SttSessionState
+import com.agenticos.app.domain.model.TtsPlaybackState
 import com.agenticos.app.ui.theme.LocalAtelierColors
 
 @Composable
@@ -57,7 +62,6 @@ fun AosComposerDock(
     toolsEnabled: Boolean,
     supportsTools: Boolean = true,
     pendingImages: List<AttachmentItem>,
-    quizAttachmentSummary: String?,
     isUploadingImage: Boolean,
     isStreaming: Boolean,
     hapticsEnabled: Boolean,
@@ -66,15 +70,22 @@ fun AosComposerDock(
     onToggleTools: () -> Unit,
     onOpenAttachments: () -> Unit,
     onRemoveImage: (String) -> Unit,
-    onClearQuizAttachment: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    voiceSttState: SttSessionState = SttSessionState.IDLE,
+    voiceTtsState: TtsPlaybackState = TtsPlaybackState.IDLE,
+    partialTranscript: String = "",
+    voiceLanguageLabel: String = "EN-IN",
+    onStartVoice: () -> Unit = {},
+    onStopVoice: () -> Unit = {},
+    onCancelVoice: () -> Unit = {},
+    onStopSpeaking: () -> Unit = {},
 ) {
     val semantic = LocalAtelierColors.current
     val view = LocalView.current
     val effectiveTools = toolsEnabled && supportsTools
-    val canSend = !isStreaming && !isUploadingImage && (promptText.isNotBlank() || pendingImages.isNotEmpty() || !quizAttachmentSummary.isNullOrBlank())
+    val canSend = !isStreaming && !isUploadingImage && (promptText.isNotBlank() || pendingImages.isNotEmpty())
 
     Surface(
         color = if (semantic.isDark) Color(0xFF1F1F1C) else Color(0xFFFFFFFF),
@@ -93,7 +104,7 @@ fun AosComposerDock(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!quizAttachmentSummary.isNullOrBlank() || pendingImages.isNotEmpty()) {
+            if (pendingImages.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -101,37 +112,6 @@ fun AosComposerDock(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!quizAttachmentSummary.isNullOrBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = quizAttachmentSummary,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = semantic.signal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                IconButton(
-                                    onClick = onClearQuizAttachment,
-                                    modifier = Modifier.size(28.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = stringResource(R.string.action_remove),
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     pendingImages.forEach { img ->
                         if (img.mimeType.equals("application/pdf", ignoreCase = true) || img.filename.endsWith(".pdf", true)) {
                             Surface(
@@ -194,6 +174,89 @@ fun AosComposerDock(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            if (voiceSttState == SttSessionState.LISTENING || voiceSttState == SttSessionState.PROCESSING) {
+                Surface(
+                    color = semantic.signal.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (voiceSttState == SttSessionState.LISTENING) semantic.errorCoral else semantic.signal),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (voiceSttState == SttSessionState.PROCESSING) {
+                                    "${stringResource(R.string.voice_processing_label)} ($voiceLanguageLabel)"
+                                } else {
+                                    "${stringResource(R.string.voice_listening_label)} ($voiceLanguageLabel)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.signal,
+                            )
+                            if (partialTranscript.isNotBlank()) {
+                                Text(
+                                    text = partialTranscript,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        TextButton(onClick = onCancelVoice) {
+                            Text(stringResource(R.string.voice_cancel))
+                        }
+                        TextButton(onClick = onStopVoice) {
+                            Text(stringResource(R.string.voice_done), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            } else if (voiceTtsState == TtsPlaybackState.SPEAKING) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VolumeUp,
+                                contentDescription = null,
+                                tint = semantic.signal,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.voice_speaking_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        TextButton(onClick = onStopSpeaking) {
+                            Text(stringResource(R.string.action_stop_speaking))
                         }
                     }
                 }
@@ -309,6 +372,32 @@ fun AosComposerDock(
                             onToggleTools()
                         },
                     )
+
+                    val isListening = voiceSttState == SttSessionState.LISTENING || voiceSttState == SttSessionState.PROCESSING
+                    IconButton(
+                        onClick = {
+                            view.triggerAosHaptic(hapticsEnabled)
+                            if (isListening) onStopVoice() else onStartVoice()
+                        },
+                        enabled = !isStreaming,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isListening) {
+                                    semantic.errorCoral.copy(alpha = 0.18f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                }
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = if (isListening) Icons.Rounded.Stop else Icons.Outlined.Mic,
+                            contentDescription = stringResource(R.string.cd_voice_input),
+                            tint = if (isListening) semantic.errorCoral else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
 
                 IconButton(

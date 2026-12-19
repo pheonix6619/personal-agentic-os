@@ -7,15 +7,23 @@ import com.agenticos.app.data.local.PreferencesStore
 import com.agenticos.app.data.media.DeviceFileSaver
 import com.agenticos.app.data.remote.BackendApiClient
 import com.agenticos.app.data.remote.ExtensionsDto
+import com.agenticos.app.data.remote.InstallPluginRequestDto
+import com.agenticos.app.data.remote.InstallPluginResponseDto
+import com.agenticos.app.data.remote.McpDiscoverResponseDto
 import com.agenticos.app.data.remote.McpServerDto
 import com.agenticos.app.data.remote.OtaReleaseDto
 import com.agenticos.app.data.remote.PluginToggleDto
 import com.agenticos.app.domain.model.AppPreferences
+import com.agenticos.app.domain.model.DeclarativePluginInstall
 import com.agenticos.app.domain.model.LocalPersonalityConfig
+import com.agenticos.app.domain.model.McpDiscoveredTool
+import com.agenticos.app.domain.model.McpDiscoveryResult
 import com.agenticos.app.domain.model.McpServerConfig
 import com.agenticos.app.domain.model.OtaReleaseInfo
 import com.agenticos.app.domain.model.PluginConfig
+import com.agenticos.app.domain.model.PluginTelemetryStats
 import com.agenticos.app.domain.model.UserExtensions
+import com.agenticos.app.domain.model.VoicePreferences
 import com.agenticos.app.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -44,6 +52,12 @@ class SettingsRepositoryImpl @Inject constructor(
         preferencesStore.updatePreferences(transform)
     }
 
+    override fun observeVoicePreferences(): Flow<VoicePreferences> = preferencesStore.observeVoicePreferences()
+
+    override suspend fun updateVoicePreferences(transform: (VoicePreferences) -> VoicePreferences) {
+        preferencesStore.updateVoicePreferences(transform)
+    }
+
     override suspend fun fetchExtensions(): UserExtensions {
         val dto = api.get("/api/extensions", ExtensionsDto.serializer())
         return dto.toDomain()
@@ -55,10 +69,35 @@ class SettingsRepositoryImpl @Inject constructor(
             defaultMode = extensions.defaultMode,
             quizEnabled = extensions.quizEnabled,
             mcpServers = extensions.mcpServers.map {
-                McpServerDto(it.id, it.name, it.url, it.transport, it.enabled)
+                McpServerDto(
+                    id = it.id,
+                    name = it.name,
+                    url = it.url,
+                    transport = it.transport,
+                    enabled = it.enabled,
+                    readOnly = it.readOnly,
+                    authHeaderName = it.authHeaderName,
+                    authToken = it.authToken,
+                )
             },
             plugins = extensions.plugins.map {
-                PluginToggleDto(it.id, it.name, it.enabled)
+                PluginToggleDto(
+                    id = it.id,
+                    name = it.name,
+                    enabled = it.enabled,
+                    description = it.description,
+                    author = it.author,
+                    repository = it.repository,
+                    license = it.license,
+                    version = it.version,
+                    category = it.category,
+                    requiredPermissions = it.requiredPermissions,
+                    dependencies = it.dependencies,
+                    resourceRequirements = it.resourceRequirements,
+                    supportedModes = it.supportedModes,
+                    executionScope = it.executionScope,
+                    requiresConfirmation = it.requiresConfirmation,
+                )
             },
         )
         val saved = api.putJson(
@@ -67,6 +106,59 @@ class SettingsRepositoryImpl @Inject constructor(
             ExtensionsDto.serializer(),
         )
         return saved.toDomain()
+    }
+
+    override suspend fun installPlugin(spec: DeclarativePluginInstall): UserExtensions {
+        val body = InstallPluginRequestDto(
+            id = spec.id,
+            name = spec.name,
+            description = spec.description,
+            author = spec.author,
+            repository = spec.repository,
+            license = spec.license,
+            version = spec.version,
+            category = spec.category,
+            requiredPermissions = spec.requiredPermissions,
+            dependencies = spec.dependencies,
+            resourceRequirements = spec.resourceRequirements,
+            supportedModes = spec.supportedModes,
+            executionScope = spec.executionScope,
+            requiresConfirmation = spec.requiresConfirmation,
+            mcpUrl = spec.mcpUrl,
+            mcpTransport = spec.mcpTransport,
+            mcpReadOnly = spec.mcpReadOnly,
+        )
+        api.postJson(
+            "/api/extensions/plugins/install",
+            json.encodeToString(InstallPluginRequestDto.serializer(), body),
+            InstallPluginResponseDto.serializer(),
+        )
+        return fetchExtensions()
+    }
+
+    override suspend fun uninstallPlugin(pluginId: String): UserExtensions {
+        api.delete("/api/extensions/plugins/$pluginId")
+        return fetchExtensions()
+    }
+
+    override suspend fun discoverMcpTools(serverId: String): McpDiscoveryResult {
+        val resp = api.postJson(
+            "/api/extensions/mcp/$serverId/discover",
+            "{}",
+            McpDiscoverResponseDto.serializer(),
+        )
+        return McpDiscoveryResult(
+            serverId = resp.serverId,
+            latencyMs = resp.latencyMs,
+            tools = resp.tools.map {
+                McpDiscoveredTool(
+                    namespacedName = it.namespacedName,
+                    rawName = it.rawName,
+                    description = it.description,
+                    readOnly = it.readOnly,
+                )
+            },
+        )
     }
 
     override suspend fun exportDiagnosticsSnapshot(): String {
@@ -170,8 +262,47 @@ class SettingsRepositoryImpl @Inject constructor(
         systemPrompt = systemPrompt,
         defaultMode = defaultMode,
         quizEnabled = quizEnabled,
-        mcpServers = mcpServers.map { McpServerConfig(it.id, it.name, it.url, it.transport, it.enabled) },
-        plugins = plugins.map { PluginConfig(it.id, it.name, it.enabled) },
+        mcpServers = mcpServers.map {
+            McpServerConfig(
+                id = it.id,
+                name = it.name,
+                url = it.url,
+                transport = it.transport,
+                enabled = it.enabled,
+                readOnly = it.readOnly,
+                authHeaderName = it.authHeaderName,
+                hasAuth = it.hasAuth,
+                authHint = it.authHint,
+            )
+        },
+        plugins = plugins.map {
+            PluginConfig(
+                id = it.id,
+                name = it.name,
+                enabled = it.enabled,
+                description = it.description,
+                author = it.author,
+                repository = it.repository,
+                license = it.license,
+                version = it.version,
+                category = it.category,
+                requiredPermissions = it.requiredPermissions,
+                dependencies = it.dependencies,
+                resourceRequirements = it.resourceRequirements,
+                supportedModes = it.supportedModes,
+                executionScope = it.executionScope,
+                requiresConfirmation = it.requiresConfirmation,
+                isBuiltIn = it.builtIn,
+                telemetry = PluginTelemetryStats(
+                    runsCount = it.telemetry.runsCount,
+                    avgDurationMs = it.telemetry.avgDurationMs,
+                    lastStatus = it.telemetry.lastStatus,
+                    lastRunAt = it.telemetry.lastRunAt,
+                ),
+            )
+        },
         updatedAt = updatedAt,
+        canEditGlobalPrompt = canEditGlobalPrompt,
+        canUseStdioMcp = canUseStdioMcp,
     )
 }

@@ -2198,5 +2198,174 @@ async def test_inline_xml_tool_call_parsing_and_stream_suppression(tmp_path: Pat
     assert filt.captured_calls[0]["function"]["name"] == "web_fetch"
 
 
+@pytest.mark.asyncio
+async def test_v2_plugin_registry_mcp_security_and_new_tools(tmp_path: Path) -> None:
+    import sqlite3
+    from app.tools import ToolContext, execute_tool, user_workspace_root
+
+    s = make_test_settings(tmp_path, nvidia_key="nvapi-mock")
+    app = create_app(s)
+
+    def mcp_mock_transport(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content.decode("utf-8"))
+        method = payload.get("method")
+        req_id = payload.get("id")
+        if method == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05"}})
+        if method == "tools/list":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "tools": [
+                            {
+                                "name": "lookup_doc",
+                                "description": "Fetch library reference",
+                                "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}},
+                                "annotations": {"readOnlyHint": True},
+                            }
+                        ]
+                    },
+                },
+            )
+        if method == "tools/call":
+            assert request.headers.get("Authorization") == "Bearer secret-mcp-tok-99"
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": "Docs result for FastAPI"}]},
+                },
+            )
+        return httpx.Response(404, json={"error": "unexpected"})
+
+    async with app.router.lifespan_context(app):
+        await app.state.http_client.aclose()
+        app.state.http_client = httpx.AsyncClient(transport=httpx.MockTransport(mcp_mock_transport))
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            boot = await client.post("/api/auth/bootstrap", json={"username": "owner", "password": "StrongPassword123!"})
+            assert boot.status_code == 201
+            owner_id = boot.json()["user"]["id"]
+            owner_csrf = boot.json()["csrf_token"]
+            oh = {"X-CSRF-Token": owner_csrf}
+
+            # 1. Catalog exposes rich metadata & categories
+            cat = await client.get("/api/extensions/catalog")
+            assert cat.status_code == 200
+            plugin_ids = {p["id"] for p in cat.json()["plugins"]}
+            assert {"web_search", "context7_docs", "tasks_notes", "sqlite_csv_analyzer", "android_device_info"}.issubset(plugin_ids)
+
+            # 2. Custom declarative plugin install & uninstall; built-in uninstall rejected
+            del_builtin = await client.delete("/api/extensions/plugins/web_search", headers=oh)
+            assert del_builtin.status_code == 400
+            inst = await client.post(
+                "/api/extensions/plugins/install",
+                json={"id": "custom_notes_sync", "name": "Custom Notes Sync", "license": "MIT", "category": "productivity"},
+                headers=oh,
+            )
+            assert inst.status_code == 201
+            uninst = await client.delete("/api/extensions/plugins/custom_notes_sync", headers=oh)
+            assert uninst.status_code == 200
+
+            # 3. SSRF protection on MCP URLs & encrypted auth header masking
+            ssrf_res = await client.put(
+                "/api/extensions",
+                json={
+                    "mcp_servers": [{"id": "bad1", "name": "Local", "url": "http://127.0.0.1:9000/mcp", "transport": "http"}],
+                    "plugins": [],
+                },
+                headers=oh,
+            )
+            assert ssrf_res.status_code == 400
+
+            from unittest.mock import patch
+
+            with (
+                patch("app.routes.extensions.validate_external_url", return_value="https://docs.example.com/mcp"),
+                patch("app.mcp_client.validate_external_url", return_value="https://docs.example.com/mcp"),
+            ):
+                good_res = await client.put(
+                    "/api/extensions",
+                    json={
+                        "mcp_servers": [
+                            {
+                                "id": "docs_srv",
+                                "name": "Docs MCP",
+                                "url": "https://docs.example.com/mcp",
+                                "transport": "http",
+                                "enabled": True,
+                                "read_only": True,
+                                "auth_token": "secret-mcp-tok-99",
+                            }
+                        ],
+                        "plugins": [],
+                    },
+                    headers=oh,
+                )
+                assert good_res.status_code == 200
+                srv_out = good_res.json()["mcp_servers"][0]
+                assert srv_out["has_auth"] is True
+                assert "secret-mcp-tok-99" not in json.dumps(good_res.json())
+
+                # 4. MCP live discovery + tool execution
+                disc = await client.post("/api/extensions/mcp/docs_srv/discover", headers=oh)
+                assert disc.status_code == 200
+                assert disc.json()["tools_count"] == 1
+                assert disc.json()["tools"][0]["name"] == "lookup_doc"
+
+                from app.mcp_client import collect_user_mcp_tools
+                from app.routes.extensions import load_user_extensions
+
+                ext_full = await load_user_extensions(s, owner_id, include_secrets=True)
+                defs, targets = await collect_user_mcp_tools(
+                    s, app.state.http_client, owner_id, "owner", ext_full["mcp_servers"], mode="chat"
+                )
+                assert len(defs) == 1
+                fn_name = defs[0]["function"]["name"]
+                ctx = ToolContext(s, app.state.http_client, owner_id, "conv-1", "task-1", user_role="owner", mcp_targets=targets)
+                mcp_out, _ = await execute_tool(ctx, fn_name, {"topic": "routing"})
+                assert "<untrusted_mcp_output" in mcp_out
+                assert "Docs result for FastAPI" in mcp_out
+
+            # 5. Tasks/Notes CRUD + .ics export + CSV/SQLite read-only inspection
+            t_create, _ = await execute_tool(ctx, "tasks_notes_manage", {"action": "create", "kind": "task", "title": "Review v2.0.0", "due_at": "2026-12-20"})
+            assert "Created task" in t_create
+            t_ics, ics_art = await execute_tool(ctx, "tasks_notes_manage", {"action": "export_ics"})
+            assert ics_art and ics_art["filename"].endswith(".ics")
+            assert "Exported 1 item(s)" in t_ics
+
+            ws_root = user_workspace_root(s, owner_id)
+            (ws_root / "sample.csv").write_text("name,score\nAlice,95\nBob,88\n", encoding="utf-8")
+            csv_out, _ = await execute_tool(ctx, "workspace_data_inspect", {"path": "sample.csv"})
+            assert "2 data rows" in csv_out and "Alice | 95" in csv_out
+
+            db_file = ws_root / "local.db"
+            sconn = sqlite3.connect(db_file)
+            sconn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT)")
+            sconn.execute("INSERT INTO items VALUES (1, 'alpha')")
+            sconn.commit()
+            sconn.close()
+            db_ok, _ = await execute_tool(ctx, "workspace_data_inspect", {"path": "local.db", "query": "SELECT id, label FROM items"})
+            assert "1 | alpha" in db_ok
+            db_block, _ = await execute_tool(ctx, "workspace_data_inspect", {"path": "local.db", "query": "DROP TABLE items"})
+            assert "Only single read-only SELECT" in db_block
+
+            # 6. Non-owner member cannot attach stdio MCP servers
+            reg = await client.post("/api/auth/register", json={"username": "member2", "password": "StrongPassword123!"})
+            assert reg.status_code == 201
+            mh = {"X-CSRF-Token": reg.json()["csrf_token"]}
+            stdio_deny = await client.put(
+                "/api/extensions",
+                json={"mcp_servers": [{"id": "s1", "name": "Std", "url": "npx @modelcontextprotocol/server-time", "transport": "stdio"}], "plugins": []},
+                headers=mh,
+            )
+            assert stdio_deny.status_code == 403
+
+
+
 
 

@@ -1,9 +1,13 @@
 package com.agenticos.app.ui.screens.workspace
 
+import android.Manifest
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -31,7 +35,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,12 +45,20 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SettingsVoice
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -66,7 +78,6 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,8 +101,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.ChatMessage
+import com.agenticos.app.domain.model.DevicePluginActionRequest
+import com.agenticos.app.domain.model.DevicePluginId
 import com.agenticos.app.domain.model.RequestLifecycleState
 import com.agenticos.app.domain.model.ThemeMode
+import com.agenticos.app.domain.model.TtsPlaybackState
 import kotlinx.coroutines.delay
 import com.agenticos.app.ui.components.AosAgentNarrationBar
 import com.agenticos.app.ui.components.AosAttachmentPickerSheet
@@ -224,6 +238,29 @@ fun WorkspaceScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onEvent(WorkspaceUiEvent.AttachImages(listOf(uri)))
+    }
+
+    val recordAudioLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onEvent(WorkspaceUiEvent.StartVoiceInput)
+        } else {
+            onEvent(WorkspaceUiEvent.RecordAudioPermissionDenied)
+        }
+    }
+
+    var pendingNotificationAction by remember { mutableStateOf<DevicePluginActionRequest?>(null) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingNotificationAction
+        pendingNotificationAction = null
+        if (granted && pending != null) {
+            onEvent(WorkspaceUiEvent.RunDevicePlugin(pending))
+        } else if (!granted) {
+            scope.launch { snackbarHostState.showSnackbar("Notification permission denied.") }
+        }
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -375,7 +412,6 @@ fun WorkspaceScreen(
                     toolsEnabled = state.toolsEnabled,
                     supportsTools = supportsTools,
                     pendingImages = state.pendingImages,
-                    quizAttachmentSummary = state.quizAttachmentSummary,
                     isUploadingImage = state.isUploadingImage,
                     isStreaming = state.isStreaming,
                     hapticsEnabled = hapticsEnabled,
@@ -384,9 +420,22 @@ fun WorkspaceScreen(
                     onToggleTools = { onEvent(WorkspaceUiEvent.ToggleTools) },
                     onOpenAttachments = { onEvent(WorkspaceUiEvent.OpenAttachmentSheet(true)) },
                     onRemoveImage = { onEvent(WorkspaceUiEvent.RemovePendingImage(it)) },
-                    onClearQuizAttachment = { onEvent(WorkspaceUiEvent.ClearQuizAttachment) },
                     onSend = { onEvent(WorkspaceUiEvent.SendPrompt) },
                     onStop = { onEvent(WorkspaceUiEvent.StopStreaming) },
+                    voiceSttState = state.voiceStatus.sttState,
+                    voiceTtsState = state.voiceStatus.ttsState,
+                    partialTranscript = state.voiceStatus.partialTranscript,
+                    voiceLanguageLabel = state.voicePrefs.language.name.replace('_', '-'),
+                    onStartVoice = {
+                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            onEvent(WorkspaceUiEvent.StartVoiceInput)
+                        } else {
+                            recordAudioLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onStopVoice = { onEvent(WorkspaceUiEvent.StopVoiceInput) },
+                    onCancelVoice = { onEvent(WorkspaceUiEvent.CancelVoiceInput) },
+                    onStopSpeaking = { onEvent(WorkspaceUiEvent.StopSpeaking) },
                 )
             },
         ) { innerPadding ->
@@ -406,7 +455,7 @@ fun WorkspaceScreen(
                         .widthIn(max = 780.dp)
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.Start,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val semantic = LocalAtelierColors.current
@@ -433,6 +482,97 @@ fun WorkspaceScreen(
                             iconColor = semantic.signal,
                         ),
                     )
+
+                    var showDeviceMenu by remember { mutableStateOf(false) }
+                    Box {
+                        FilterChip(
+                            selected = showDeviceMenu,
+                            onClick = { showDeviceMenu = true },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.Devices,
+                                    contentDescription = null,
+                                    tint = semantic.telemetrySky,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.device_tools_chip),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                labelColor = MaterialTheme.colorScheme.onSurface,
+                                iconColor = semantic.telemetrySky,
+                            ),
+                        )
+                        DropdownMenu(
+                            expanded = showDeviceMenu,
+                            onDismissRequest = { showDeviceMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Insert Device Info") },
+                                leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null) },
+                                onClick = {
+                                    showDeviceMenu = false
+                                    onEvent(
+                                        WorkspaceUiEvent.RunDevicePlugin(
+                                            DevicePluginActionRequest(
+                                                pluginId = DevicePluginId.DEVICE_INFO,
+                                                title = "Read Device Info",
+                                            )
+                                        )
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Post Local Reminder") },
+                                leadingIcon = { Icon(Icons.Outlined.NotificationsActive, contentDescription = null) },
+                                onClick = {
+                                    showDeviceMenu = false
+                                    val req = DevicePluginActionRequest(
+                                        pluginId = DevicePluginId.LOCAL_NOTIFICATIONS,
+                                        title = "Buddy Reminder",
+                                        detail = state.promptText.trim().ifBlank { "Scheduled check-in from Buddy" },
+                                    )
+                                    if (Build.VERSION.SDK_INT >= 33 &&
+                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        pendingNotificationAction = req
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        onEvent(WorkspaceUiEvent.RunDevicePlugin(req))
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Android TTS Settings") },
+                                leadingIcon = { Icon(Icons.Outlined.SettingsVoice, contentDescription = null) },
+                                onClick = {
+                                    showDeviceMenu = false
+                                    onEvent(
+                                        WorkspaceUiEvent.RunDevicePlugin(
+                                            DevicePluginActionRequest(
+                                                pluginId = DevicePluginId.APP_LAUNCHER,
+                                                title = "Open Android TTS settings",
+                                                target = "settings:voice",
+                                            )
+                                        )
+                                    )
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Voice & Plugins Hub") },
+                                leadingIcon = { Icon(Icons.Outlined.SettingsVoice, contentDescription = null) },
+                                onClick = {
+                                    showDeviceMenu = false
+                                    onEvent(WorkspaceUiEvent.NavigateToSettings)
+                                },
+                            )
+                        }
+                    }
                 }
 
                 AosErrorBanner(
@@ -636,7 +776,8 @@ private fun MessageStreamArea(
     onEvent: (WorkspaceUiEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.contentText?.length) {
+    val lastMsgBuckets = (state.messages.lastOrNull()?.contentText?.length ?: 0) / 180
+    LaunchedEffect(state.messages.size, lastMsgBuckets) {
         if (state.messages.isNotEmpty() && !listState.isScrollInProgress) {
             listState.scrollToItem(state.messages.lastIndex)
         }
@@ -679,27 +820,36 @@ private fun MessageStreamArea(
         return
     }
 
+    val prevUserPrompts = remember(state.messages) {
+        var lastUser: String? = null
+        state.messages.map { item ->
+            if (item.role == "user") {
+                lastUser = item.contentText
+                null
+            } else {
+                lastUser
+            }
+        }
+    }
+
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = modifier,
     ) {
-        items(state.messages.indices.toList(), key = { idx -> state.messages[idx].id }) { idx ->
-            val msg = state.messages[idx]
-            val prevUserPrompt = if (msg.role == "assistant") {
-                state.messages.take(idx).lastOrNull { it.role == "user" }?.contentText
-            } else null
+        itemsIndexed(state.messages, key = { _, msg -> msg.id }) { idx, msg ->
             MessageRow(
                 message = msg,
-                originalUserPrompt = prevUserPrompt,
+                originalUserPrompt = prevUserPrompts.getOrNull(idx),
                 isActiveStream = state.isStreaming && msg.status == "streaming",
                 isBusyStreaming = state.isStreaming,
                 requestLifecycle = state.requestLifecycle,
                 activeToolName = state.activeToolName,
                 editingMessageId = state.editingMessageId,
                 editingDraftText = state.editingDraftText,
-                selectedQuizOptionIds = state.selectedQuizSelections.keys,
+                isSpeakingThis = state.voiceStatus.ttsState == TtsPlaybackState.SPEAKING &&
+                    state.voiceStatus.speakingMessageId == msg.id,
                 hapticsEnabled = hapticsEnabled,
                 reducedMotion = reducedMotion,
                 onEvent = onEvent,
@@ -718,7 +868,7 @@ private fun MessageRow(
     activeToolName: String?,
     editingMessageId: String?,
     editingDraftText: String,
-    selectedQuizOptionIds: Set<String>,
+    isSpeakingThis: Boolean,
     hapticsEnabled: Boolean,
     reducedMotion: Boolean,
     onEvent: (WorkspaceUiEvent) -> Unit,
@@ -881,14 +1031,10 @@ private fun MessageRow(
         if (message.contentText.isNotBlank()) {
             AosRichMessageBody(
                 contentText = message.contentText,
-                selectedQuizOptionIds = selectedQuizOptionIds,
                 hapticsEnabled = hapticsEnabled,
                 reducedMotion = reducedMotion,
                 originalUserPrompt = originalUserPrompt,
                 isBusyStreaming = isBusyStreaming,
-                onSelectQuizOption = { quiz, opt ->
-                    onEvent(WorkspaceUiEvent.SelectQuizOption(quiz, opt))
-                },
                 onOpenFullscreenVisualizer = { title, html ->
                     onEvent(WorkspaceUiEvent.OpenFullscreenVisualizer(title, html))
                 },
@@ -1015,6 +1161,38 @@ private fun MessageRow(
                                 }.isSuccess
                             },
                         )
+                        TextButton(
+                            onClick = { onEvent(WorkspaceUiEvent.SpeakMessage(message.id, message.contentText)) },
+                            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isSpeakingThis) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
+                                contentDescription = stringResource(if (isSpeakingThis) R.string.action_stop_speaking else R.string.action_speak),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(" ${stringResource(if (isSpeakingThis) R.string.action_stop_speaking else R.string.action_speak)}")
+                        }
+                        TextButton(
+                            onClick = {
+                                onEvent(
+                                    WorkspaceUiEvent.RunDevicePlugin(
+                                        DevicePluginActionRequest(
+                                            pluginId = DevicePluginId.CLIPBOARD_SHARE,
+                                            title = "share",
+                                            detail = message.contentText,
+                                        )
+                                    )
+                                )
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = stringResource(R.string.action_share_reply),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(" ${stringResource(R.string.action_share_reply)}")
+                        }
                     }
                     message.promptTree?.let { tree ->
                         TextButton(

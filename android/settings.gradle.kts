@@ -11,6 +11,15 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        ivy {
+            url = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download")
+            patternLayout {
+                artifact("v[revision]/[artifact]-static-link-onnxruntime-[revision].[ext]")
+            }
+            metadataSources {
+                artifact()
+            }
+        }
     }
 }
 

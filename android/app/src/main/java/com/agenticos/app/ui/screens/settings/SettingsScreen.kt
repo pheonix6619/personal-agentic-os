@@ -1,7 +1,6 @@
 package com.agenticos.app.ui.screens.settings
 
 import android.content.ClipData
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -80,6 +78,7 @@ import com.agenticos.app.BuildConfig
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.ThemeMode
+import com.agenticos.app.domain.model.VoiceModelInstallState
 import com.agenticos.app.ui.components.AosDestructiveConfirmDialog
 import com.agenticos.app.ui.components.ApkInstallerHelper
 import com.agenticos.app.ui.components.OnboardingTutorialDialog
@@ -132,18 +131,19 @@ fun SettingsScreen(
     )
 
     if (state.showAttachMcpDialog) {
-        AttachMcpDialog(
+        UpgradedAttachMcpDialog(
+            canUseStdio = state.canUseStdioMcp,
             onDismiss = { onEvent(SettingsUiEvent.ShowAttachMcpDialog(false)) },
-            onConfirm = { name, url, transport ->
-                onEvent(SettingsUiEvent.AttachMcpServer(name, url, transport))
+            onConfirm = { name, url, transport, readOnly, authHeader, authToken ->
+                onEvent(SettingsUiEvent.AttachMcpServer(name, url, transport, readOnly, authHeader, authToken))
             },
         )
     }
 
     if (state.showAddPluginDialog) {
-        AddPluginDialog(
+        InstallPluginDialog(
             onDismiss = { onEvent(SettingsUiEvent.ShowAddPluginDialog(false)) },
-            onConfirm = { name -> onEvent(SettingsUiEvent.AddPlugin(name)) },
+            onInstall = { spec -> onEvent(SettingsUiEvent.InstallDeclarativePlugin(spec)) },
         )
     }
 
@@ -396,74 +396,10 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(stringResource(R.string.section_mcp_servers), style = MaterialTheme.typography.titleSmall)
-                        TextButton(onClick = { onEvent(SettingsUiEvent.ShowAttachMcpDialog(true)) }) {
-                            Text("+ ${stringResource(R.string.action_attach_mcp)}", color = semantic.signal)
-                        }
-                    }
-                    if (state.mcpServers.isEmpty()) {
-                        Text(
-                            text = "No external MCP servers attached yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        state.mcpServers.forEach { mcp ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(mcp.name, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = "${mcp.transport}  ${mcp.url}",
-                                        style = MonoTelemetryStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = mcp.enabled,
-                                    onCheckedChange = { onEvent(SettingsUiEvent.ToggleMcpServer(mcp.id, it)) },
-                                )
-                                IconButton(
-                                    onClick = { onEvent(SettingsUiEvent.RequestRemoveMcpServer(mcp)) },
-                                    modifier = Modifier.size(44.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = semantic.errorCoral,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(stringResource(R.string.section_plugins), style = MaterialTheme.typography.titleSmall)
-                        TextButton(onClick = { onEvent(SettingsUiEvent.ShowAddPluginDialog(true)) }) {
-                            Text("+ Add Plugin", color = semantic.signal)
-                        }
-                    }
-                    state.plugins.forEach { plugin ->
-                        SettingsToggleRow(
-                            label = plugin.name,
-                            checked = plugin.enabled,
-                            onCheckedChange = { onEvent(SettingsUiEvent.TogglePlugin(plugin.id, it)) },
-                        )
-                    }
+                    SettingsMcpAndPluginsContent(
+                        state = state,
+                        onEvent = onEvent,
+                    )
 
                     Button(
                         onClick = { onEvent(SettingsUiEvent.SaveExtensions) },
@@ -483,6 +419,21 @@ fun SettingsScreen(
                             Text(stringResource(R.string.action_save_extensions))
                         }
                     }
+                }
+
+                // 4b. On-Device Voice & Offline Model Manager
+                val installedModelsCount = state.voiceModels.count { it.installState == VoiceModelInstallState.INSTALLED }
+                val voiceSummary = "${state.voicePrefs.sttEngine.label} · ${state.voicePrefs.language.label} · $installedModelsCount offline model(s)"
+                AccordionSectionCard(
+                    title = stringResource(R.string.section_voice_speech),
+                    summary = voiceSummary,
+                    expanded = expandedSection == "voice",
+                    onToggle = { toggleSection("voice") },
+                ) {
+                    SettingsVoiceContent(
+                        state = state,
+                        onEvent = onEvent,
+                    )
                 }
 
                 // 5. System, OTA & Diagnostics
@@ -705,94 +656,4 @@ private fun SettingsToggleRow(
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
-}
-
-@Composable
-private fun AttachMcpDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (name: String, url: String, transport: String) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("https://") }
-    var transport by remember { mutableStateOf("http") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.action_attach_mcp)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Server name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("Endpoint URL") },
-                    textStyle = MonoTelemetryStyle,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val transports = listOf("http", "sse")
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    transports.forEachIndexed { idx, mode ->
-                        SegmentedButton(
-                            selected = transport == mode,
-                            onClick = { transport = mode },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = transports.size),
-                        ) {
-                            Text(mode.uppercase())
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onConfirm(name, url, transport) },
-                enabled = name.isNotBlank() && url.length > 8,
-            ) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_dismiss))
-            }
-        },
-    )
-}
-
-@Composable
-private fun AddPluginDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (name: String) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add Plugin") },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Plugin or tool name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            Button(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) {
-                Text(stringResource(R.string.action_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_dismiss))
-            }
-        },
-    )
 }

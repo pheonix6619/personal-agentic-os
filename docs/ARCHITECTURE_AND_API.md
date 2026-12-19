@@ -179,6 +179,10 @@ Context assembly is completely provider-independent:
 
 ---
 
+## v2.0.0 Upgrade — Plugin & MCP Ecosystem, On-Device Voice & Audit
+- **Plugin & MCP Architecture (`backend/app/plugins_registry.py`, `backend/app/mcp_client.py`):** Unified registry enforcing Chat vs. Agentic tool modes, dynamic MCP tool discovery (`POST /api/extensions/mcp/{id}/discover`), read-only vs. write policy tiering (`evaluate_tool_policy`), SSRF/AES-GCM credential isolation, owner-only allowlisted `stdio` MCP, declarative plugin install/uninstall (`/api/extensions/plugins/install`), and `plugin_execution_logs` SQLite telemetry (Migration v10).
+- **Android Hybrid On-Device Voice (`OnDeviceVoiceCoordinator`, `VoiceModelManager`):** Supports Android System `SpeechRecognizer`/`TextToSpeech` (0 MB overhead) alongside on-demand downloadable `sherpa-onnx` v2.0.4 (`arm64-v8a`) models in `filesDir/voice_models/` (outside Room DB) with mutually exclusive STT/TTS lifecycle and 60s native memory release. Supports `en-IN`, `en-US`, and `te-IN` (with Android System TTS handling Telugu output cleanly).
+
 ## v1.9.0 Upgrade — Automated Pipeline, Strix Security Gate, TLS/Backups & Web Parity
 
 ### 1. Automated 5-Stage Verification & Strix Gate

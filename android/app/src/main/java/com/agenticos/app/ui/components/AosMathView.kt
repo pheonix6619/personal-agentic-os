@@ -119,11 +119,10 @@ fun AosKaTeXMathBlock(
     val fgHex = if (isDark) "#F4F1EA" else "#161614"
     val bgHex = if (isDark) "#080807" else "#F2EFE8"
     val borderHex = if (isDark) "#272724" else "#DCD8CF"
-    var renderError by remember(latex) { mutableStateOf(false) }
     var contentHeightDp by remember(latex) { mutableIntStateOf(64) }
     val density = LocalDensity.current
 
-    if (!closed || MathTextFormatter.isObviouslyMalformed(latex) || renderError) {
+    if (!closed || MathTextFormatter.isObviouslyMalformed(latex)) {
         Surface(
             color = semantic.codeWell,
             shape = RoundedCornerShape(12.dp),
@@ -199,7 +198,7 @@ fun AosKaTeXMathBlock(
         AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp, max = 220.dp),
+                .heightIn(min = 52.dp, max = contentHeightDp.dp.coerceIn(52.dp, 220.dp)),
             factory = { context ->
                 WebView(context).apply {
                     layoutParams = ViewGroup.LayoutParams(
@@ -256,6 +255,10 @@ fun AosKaTeXMathBlock(
                     webView.tag = tagHash
                     webView.loadDataWithBaseURL("https://katex.local/", htmlDoc, "text/html", "UTF-8", null)
                 }
+            },
+            onRelease = { webView ->
+                webView.stopLoading()
+                webView.destroy()
             },
         )
     }

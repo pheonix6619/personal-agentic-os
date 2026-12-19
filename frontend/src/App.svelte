@@ -6,9 +6,11 @@
   import { buildActivityItems, extractDomain, isAutonomousTaskPrompt } from './lib/promptTree.js';
   import ActivityWindow from './lib/components/ActivityWindow.svelte';
   import ComposerDock from './lib/components/ComposerDock.svelte';
+  import ExtensionsModal from './lib/components/ExtensionsModal.svelte';
   import PersonasModal from './lib/components/PersonasModal.svelte';
   import PromptTreeModal from './lib/components/PromptTreeModal.svelte';
   import SourcesModal from './lib/components/SourcesModal.svelte';
+  import { createSpeechRecognizer, isWebSttSupported, isWebTtsSupported, speakText, stopSpeaking } from './lib/voice.js';
 
   // Theme state (Adaptive Dark/Light Slate default)
   let darkMode = $state(true);
@@ -84,6 +86,34 @@
   let copiedMessageId = $state('');
   let selectionDraft = $state({ msgId: '', text: '' });
 
+  // Plugins & MCP Ecosystem state (v2.0.0)
+  let extensionsModalOpen = $state(false);
+  let extensionsBusy = $state(false);
+  let extensionsStatus = $state('');
+  let extensionsError = $state('');
+  let extDefaultMode = $state('agent');
+  let extQuizEnabled = $state(true);
+  let extCanUseStdioMcp = $state(false);
+  let extPlugins = $state([]);
+  let extMcpServers = $state([]);
+  let discoveredToolsByServer = $state({});
+
+  // Web Speech API (STT + TTS) state (v2.0.0)
+  let voiceSupported = $state(false);
+  let ttsSupported = $state(false);
+  let voiceRecording = $state(false);
+  let voiceInterimText = $state('');
+  let voiceError = $state('');
+  let voiceLang = $state('en-IN');
+  let autoSpeak = $state(false);
+  let speakingMsgId = $state('');
+  let speechRecognizer = null;
+  let convSearchTimer = null;
+  let memSearchTimer = null;
+  let pendingTokenText = '';
+  let pendingTokenMsgId = '';
+  let tokenFlushTimer = null;
+
   function toggleThinking() {
     thinkingEnabled = !thinkingEnabled;
     localStorage.setItem('aos_thinking_enabled', String(thinkingEnabled));
@@ -155,6 +185,10 @@
     if (savedTools !== null) toolsEnabled = savedTools !== 'false';
     const savedPersona = localStorage.getItem('aos_active_persona_id');
     if (savedPersona) activePersonaId = savedPersona;
+    voiceSupported = isWebSttSupported();
+    ttsSupported = isWebTtsSupported();
+    autoSpeak = localStorage.getItem('aos_auto_speak') === 'true';
+    voiceLang = localStorage.getItem('aos_voice_lang') || 'en-IN';
 
     const onMessage = (e) => {
       if (e.origin !== 'null') return;
@@ -206,6 +240,7 @@
     const onKey = (e) => {
       if (e.key === 'Escape') {
         if (fullscreenViz) fullscreenViz = null;
+        else if (extensionsModalOpen) extensionsModalOpen = false;
         else if (personasModalOpen) personasModalOpen = false;
         else if (sourcesModalItems) sourcesModalItems = null;
         else if (promptTreeModal) promptTreeModal = null;
@@ -405,7 +440,194 @@
   }
 
   async function loadInitialData() {
-    await Promise.all([loadModels(), loadConversations(), loadMemories(), loadArtifacts(), loadPersonas()]);
+    await Promise.all([loadModels(), loadConversations(), loadMemories(), loadArtifacts(), loadPersonas(), loadExtensions()]);
+  }
+
+  async function loadExtensions() {
+    try {
+      const res = await apiFetch('/api/extensions');
+      extDefaultMode = res.default_mode || 'agent';
+      extQuizEnabled = res.quiz_enabled !== false;
+      extCanUseStdioMcp = Boolean(res.can_use_stdio_mcp);
+      extPlugins = res.plugins || [];
+      extMcpServers = res.mcp_servers || [];
+    } catch {
+      // keep existing
+    }
+  }
+
+  async function saveExtensionsConfig() {
+    extensionsBusy = true;
+    extensionsError = '';
+    extensionsStatus = '';
+    try {
+      const res = await apiFetch('/api/extensions', {
+        method: 'PUT',
+        json: {
+          default_mode: extDefaultMode,
+          quiz_enabled: extQuizEnabled,
+          mcp_servers: extMcpServers.map((m) => ({
+            id: m.id,
+            name: m.name,
+            url: m.url,
+            transport: m.transport || 'http',
+            enabled: m.enabled !== false,
+            read_only: Boolean(m.read_only),
+            auth_header_name: m.auth_header_name || 'Authorization',
+            auth_token: m.auth_token || '',
+          })),
+          plugins: extPlugins.map((p) => ({
+            id: p.id,
+            name: p.name,
+            enabled: p.enabled !== false,
+            config: p.config || {},
+          })),
+        },
+      });
+      extPlugins = res.plugins || extPlugins;
+      extMcpServers = res.mcp_servers || extMcpServers;
+      extensionsStatus = 'Plugins & MCP settings saved.';
+    } catch (err) {
+      extensionsError = err.message || 'Failed to save extensions.';
+    } finally {
+      extensionsBusy = false;
+    }
+  }
+
+  async function installDeclarativePlugin(payload) {
+    extensionsBusy = true;
+    extensionsError = '';
+    extensionsStatus = '';
+    try {
+      const res = await apiFetch('/api/extensions/plugins/install', { method: 'POST', json: payload });
+      extPlugins = res.plugins || extPlugins;
+      extMcpServers = res.mcp_servers || extMcpServers;
+      extensionsStatus = `Installed plugin '${payload.name}'.`;
+    } catch (err) {
+      extensionsError = err.message || 'Plugin install failed.';
+    } finally {
+      extensionsBusy = false;
+    }
+  }
+
+  async function uninstallCustomPlugin(pluginId) {
+    extensionsBusy = true;
+    extensionsError = '';
+    try {
+      await apiFetch(`/api/extensions/plugins/${encodeURIComponent(pluginId)}`, { method: 'DELETE' });
+      await loadExtensions();
+      extensionsStatus = `Removed plugin '${pluginId}'.`;
+    } catch (err) {
+      extensionsError = err.message || 'Failed to uninstall plugin.';
+    } finally {
+      extensionsBusy = false;
+    }
+  }
+
+  async function discoverMcpServer(serverId) {
+    extensionsError = '';
+    try {
+      await saveExtensionsConfig();
+      const res = await apiFetch(`/api/extensions/mcp/${encodeURIComponent(serverId)}/discover`, { method: 'POST' });
+      discoveredToolsByServer = { ...discoveredToolsByServer, [serverId]: res };
+    } catch (err) {
+      extensionsError = err.message || 'MCP discovery failed.';
+    }
+  }
+
+  function debouncedLoadConversations() {
+    clearTimeout(convSearchTimer);
+    convSearchTimer = setTimeout(() => loadConversations(), 220);
+  }
+
+  function debouncedLoadMemories() {
+    clearTimeout(memSearchTimer);
+    memSearchTimer = setTimeout(() => loadMemories(), 220);
+  }
+
+  function pruneDisconnectedVizCards() {
+    for (const [fid, card] of vizCardMap.entries()) {
+      if (!card || !card.isConnected) vizCardMap.delete(fid);
+    }
+  }
+
+  function toggleAutoSpeak() {
+    autoSpeak = !autoSpeak;
+    localStorage.setItem('aos_auto_speak', String(autoSpeak));
+    if (!autoSpeak) {
+      stopSpeaking();
+      speakingMsgId = '';
+    }
+  }
+
+  function toggleVoiceRecording() {
+    if (voiceRecording) {
+      speechRecognizer?.stop();
+      voiceRecording = false;
+      voiceInterimText = '';
+      return;
+    }
+    stopSpeaking();
+    speakingMsgId = '';
+    voiceError = '';
+    const rec = createSpeechRecognizer({
+      lang: voiceLang,
+      onInterim: (txt) => {
+        voiceInterimText = txt;
+      },
+      onFinal: (txt) => {
+        if (!txt) return;
+        promptText = promptText.trim() ? `${promptText.trim()} ${txt}` : txt;
+        tick().then(autoResizeComposer);
+      },
+      onError: (errCode) => {
+        voiceError = errCode === 'not-allowed' ? 'Microphone permission denied.' : `Speech recognition error (${errCode}).`;
+        voiceRecording = false;
+        voiceInterimText = '';
+      },
+      onEnd: () => {
+        voiceRecording = false;
+        voiceInterimText = '';
+      },
+    });
+    if (!rec) {
+      voiceError = 'Browser speech recognition is unavailable on this device.';
+      return;
+    }
+    speechRecognizer = rec;
+    try {
+      rec.start();
+      voiceRecording = true;
+    } catch (err) {
+      voiceError = err?.message || 'Could not start microphone.';
+      voiceRecording = false;
+    }
+  }
+
+  function cancelVoiceRecording() {
+    speechRecognizer?.abort?.();
+    speechRecognizer?.stop?.();
+    voiceRecording = false;
+    voiceInterimText = '';
+  }
+
+  function toggleSpeakMessage(msg) {
+    if (speakingMsgId === msg.id) {
+      stopSpeaking();
+      speakingMsgId = '';
+      return;
+    }
+    speakText(msg.content_text || '', {
+      lang: voiceLang,
+      onStart: () => (speakingMsgId = msg.id),
+      onEnd: () => {
+        if (speakingMsgId === msg.id) speakingMsgId = '';
+      },
+      onError: (err) => {
+        speakingMsgId = '';
+        showErrorPopup('Speech Error', err);
+      },
+    });
   }
 
   async function loadArtifacts() {
@@ -527,6 +749,7 @@
     messages = [];
     streamError = '';
     drawerOpen = false;
+    pruneDisconnectedVizCards();
     await loadConversations();
   }
 
@@ -537,6 +760,7 @@
     messages = res.messages || [];
     streamError = '';
     drawerOpen = false;
+    pruneDisconnectedVizCards();
     await tick();
     scrollToBottomImmediate();
   }
@@ -1187,7 +1411,24 @@
     }
   }
 
+  function flushBufferedTokens() {
+    if (tokenFlushTimer) {
+      clearTimeout(tokenFlushTimer);
+      tokenFlushTimer = null;
+    }
+    if (!pendingTokenText || !pendingTokenMsgId) return;
+    const chunk = pendingTokenText;
+    const targetId = pendingTokenMsgId;
+    pendingTokenText = '';
+    messages = messages.map((m) =>
+      m.id === targetId ? { ...m, thinking: false, content_text: m.content_text + chunk } : m
+    );
+  }
+
   function handleAgentEvent(tempAsstId, eventName, data) {
+    if (eventName !== 'token' && pendingTokenText) {
+      flushBufferedTokens();
+    }
     if (eventName === 'user_saved') {
       messages = messages.map((m) =>
         m.id === tempAsstId
@@ -1249,11 +1490,11 @@
         m.id === tempAsstId ? { ...m, status: 'waiting_approval' } : m
       );
     } else if (eventName === 'token') {
-      messages = messages.map((m) =>
-        m.id === tempAsstId
-          ? { ...m, thinking: false, content_text: m.content_text + (data.text || '') }
-          : m
-      );
+      pendingTokenMsgId = tempAsstId;
+      pendingTokenText += data.text || '';
+      if (!tokenFlushTimer) {
+        tokenFlushTimer = setTimeout(flushBufferedTokens, 45);
+      }
     } else if (eventName === 'error') {
       const errMsg = data.message || 'Upstream model error occurred.';
       messages = messages.map((m) =>
@@ -1408,6 +1649,9 @@
             references: lastRefs.length > 0 ? lastRefs : (messages[lastIdx].references || []),
           };
           const finished = messages[lastIdx];
+          if (autoSpeak && finished?.status === 'completed' && finished?.content_text) {
+            toggleSpeakMessage(finished);
+          }
           if (finished && (finished.status === 'failed' || finished.status === 'partial_interrupted' || finished.status === 'cancelled')) {
             showErrorPopup(
               'Response Terminated Mid-Way',
@@ -1905,7 +2149,7 @@
             type="search"
             autocomplete="off"
             bind:value={searchQuery}
-            oninput={() => loadConversations()}
+            oninput={debouncedLoadConversations}
             placeholder="Search conversations…"
             class="w-full rounded-xl border aos-border aos-elevated px-3 py-1.5 text-xs"
           />
@@ -1993,6 +2237,14 @@
           <div class="shrink-0 flex items-center gap-1 sm:gap-1.5">
             <button
               type="button"
+              onclick={() => { extensionsModalOpen = true; extensionsStatus = ''; extensionsError = ''; loadExtensions(); }}
+              title="Plugins & MCP Ecosystem"
+              class="rounded-full px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium border aos-border hover:bg-[var(--aos-elevated)] transition-colors flex items-center gap-1 sm:gap-1.5 aos-tabular"
+            >
+              <span>Plugins ({extPlugins.filter((p) => p.enabled).length})</span>
+            </button>
+            <button
+              type="button"
               onclick={() => { artifactsModalOpen = !artifactsModalOpen; if (artifactsModalOpen) { memoryModalOpen = false; modelsModalOpen = false; loadArtifacts(); } }}
               title={modelSupportsTools ? 'Workspace Deliverables' : 'Selected model has no tool support'}
               class="rounded-full px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium border aos-border hover:bg-[var(--aos-elevated)] transition-colors flex items-center gap-1 sm:gap-1.5 aos-tabular {modelSupportsTools ? '' : 'aos-cap-disabled'}"
@@ -2053,7 +2305,7 @@
                 type="search"
                 autocomplete="off"
                 bind:value={memorySearch}
-                oninput={() => loadMemories()}
+                oninput={debouncedLoadMemories}
                 placeholder="Search memory phrases…"
                 class="w-44 rounded-xl border aos-border aos-elevated px-2.5 py-1 text-xs"
               />
@@ -2444,7 +2696,7 @@
                   type="button"
                   disabled={!modelSupportsVision}
                   title={modelSupportsVision ? 'Attach a photo for vision analysis' : 'Selected model is text-only (no vision)'}
-                  onclick={() => { agentMode = false; startStarterPrompt('', false); }}
+                  onclick={() => { toolsEnabled = false; localStorage.setItem('aos_tools_enabled', 'false'); startStarterPrompt('', false); }}
                   class="group rounded-2xl border aos-border aos-surface p-3.5 hover:border-[var(--aos-signal)] transition-colors flex items-start gap-3 {modelSupportsVision ? '' : 'aos-cap-disabled'}"
                 >
                   <span class="h-9 w-9 rounded-xl bg-[var(--aos-signal-soft)] text-[var(--aos-signal)] flex items-center justify-center shrink-0">
@@ -2685,7 +2937,7 @@
                       </div>
                     {/if}
 
-                    {#if msg.content_text || (msg.status === 'streaming' && msg.content_text)}
+                    {#if msg.content_text}
                       <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
                       <div
                         class="prose-chat"
@@ -2750,6 +3002,15 @@
                               </svg>
                               <span>{copiedMessageId === msg.id ? 'Copied all' : 'Copy all'}</span>
                             </button>
+                            {#if ttsSupported}
+                              <button
+                                type="button"
+                                onclick={() => toggleSpeakMessage(msg)}
+                                class="inline-flex items-center gap-1 rounded-lg border aos-border aos-elevated px-2.5 py-1 text-[var(--aos-muted)] hover:text-[var(--aos-signal)] hover:border-[var(--aos-signal)] transition-colors"
+                              >
+                                <span>{speakingMsgId === msg.id ? 'Stop voice' : 'Speak'}</span>
+                              </button>
+                            {/if}
                           {/if}
                           {#if selectionDraft.msgId === msg.id && selectionDraft.text}
                             <button
@@ -2902,6 +3163,15 @@
           {rateLimitCountdownSec}
           {rateLimitMessage}
           {nimQuota}
+          {voiceRecording}
+          {voiceInterimText}
+          {voiceSupported}
+          {voiceError}
+          bind:voiceLang
+          {autoSpeak}
+          onToggleVoiceRecord={toggleVoiceRecording}
+          onCancelVoiceRecord={cancelVoiceRecording}
+          onToggleAutoSpeak={toggleAutoSpeak}
           onToggleThinking={toggleThinking}
           onToggleTools={toggleTools}
           onOpenPersonas={() => (personasModalOpen = true)}
@@ -3026,5 +3296,22 @@
     onResolveEvolution={resolvePersonaEvolution}
     onRollback={rollbackPersonaDrift}
     onClose={() => (personasModalOpen = false)}
+  />
+  <ExtensionsModal
+    open={extensionsModalOpen}
+    busy={extensionsBusy}
+    statusMessage={extensionsStatus}
+    errorMessage={extensionsError}
+    bind:defaultMode={extDefaultMode}
+    bind:quizEnabled={extQuizEnabled}
+    canUseStdioMcp={extCanUseStdioMcp}
+    bind:plugins={extPlugins}
+    bind:mcpServers={extMcpServers}
+    {discoveredToolsByServer}
+    onSave={saveExtensionsConfig}
+    onInstallPlugin={installDeclarativePlugin}
+    onUninstallPlugin={uninstallCustomPlugin}
+    onDiscoverMcp={discoverMcpServer}
+    onClose={() => (extensionsModalOpen = false)}
   />
 </div>

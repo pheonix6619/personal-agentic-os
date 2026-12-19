@@ -1,6 +1,7 @@
 """FastAPI application entrypoint with lifespan-managed DB, HTTP pool, and latency prober."""
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -17,6 +18,8 @@ from .db import init_db
 from .models_registry import probe_next_stale_model, seed_default_models
 from .routes import auth, conversations, extensions, files, health, memory, models, ota, personas, tasks, workspace
 from .security import limiter
+
+logger = logging.getLogger("agenticos")
 
 
 async def _latency_probe_loop(settings: Settings, client: httpx.AsyncClient) -> None:
@@ -38,8 +41,8 @@ async def _latency_probe_loop(settings: Settings, client: httpx.AsyncClient) -> 
                     await asyncio.sleep(2.5)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Background latency probe error: %s", exc)
         await asyncio.sleep(settings.latency_probe_interval_s)
 
 
@@ -51,8 +54,8 @@ async def _file_cleanup_loop(settings: Settings) -> None:
             await cleanup_expired_files(settings)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Background file cleanup error: %s", exc)
 
 
 def create_app(custom_settings: Settings | None = None) -> FastAPI:

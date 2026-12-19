@@ -6,12 +6,16 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.model.UserProfile
+import com.agenticos.app.domain.model.VoiceEngineType
+import com.agenticos.app.domain.model.VoiceLanguage
+import com.agenticos.app.domain.model.VoicePreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -50,6 +54,14 @@ class PreferencesStore @Inject constructor(
         val cachedUserHasKey = booleanPreferencesKey("cached_user_has_key_v1")
         val cachedUserKeyMasked = stringPreferencesKey("cached_user_key_masked_v1")
         val cachedUserKeyPrefix = stringPreferencesKey("cached_user_key_prefix_v1")
+        val voiceSttEngine = stringPreferencesKey("voice_stt_engine_v2")
+        val voiceTtsEngine = stringPreferencesKey("voice_tts_engine_v2")
+        val voiceLanguage = stringPreferencesKey("voice_language_v2")
+        val voiceSpeed = floatPreferencesKey("voice_speed_v2")
+        val voiceAutoSpeak = booleanPreferencesKey("voice_auto_speak_v2")
+        val voiceSystemName = stringPreferencesKey("voice_system_name_v2")
+        val voiceSttModelId = stringPreferencesKey("voice_stt_model_id_v2")
+        val voiceTtsModelId = stringPreferencesKey("voice_tts_model_id_v2")
     }
 
     val defaultServerUrl = BuildConfig.DEFAULT_SERVER_URL
@@ -197,5 +209,48 @@ class PreferencesStore @Inject constructor(
             apiKeyMasked = prefs[Keys.cachedUserKeyMasked].orEmpty(),
             keyHashPrefix = prefs[Keys.cachedUserKeyPrefix].orEmpty(),
         )
+    }
+
+    fun observeVoicePreferences(): Flow<VoicePreferences> = context.aosDataStore.data.map { prefs ->
+        VoicePreferences(
+            sttEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceSttEngine].orEmpty()) }
+                .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+            ttsEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceTtsEngine].orEmpty()) }
+                .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+            language = runCatching { VoiceLanguage.valueOf(prefs[Keys.voiceLanguage].orEmpty()) }
+                .getOrDefault(VoiceLanguage.EN_IN),
+            speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.0f).coerceIn(0.75f, 1.5f),
+            autoSpeakReplies = prefs[Keys.voiceAutoSpeak] ?: false,
+            selectedSystemVoiceName = prefs[Keys.voiceSystemName].orEmpty(),
+            activeSttModelId = prefs[Keys.voiceSttModelId]?.takeIf { it.isNotBlank() } ?: "zipformer_en_in_int8",
+            activeTtsModelId = prefs[Keys.voiceTtsModelId]?.takeIf { it.isNotBlank() } ?: "piper_en_us_lessac_int8",
+        )
+    }
+
+    suspend fun updateVoicePreferences(transform: (VoicePreferences) -> VoicePreferences) {
+        context.aosDataStore.edit { prefs ->
+            val current = VoicePreferences(
+                sttEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceSttEngine].orEmpty()) }
+                    .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+                ttsEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceTtsEngine].orEmpty()) }
+                    .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+                language = runCatching { VoiceLanguage.valueOf(prefs[Keys.voiceLanguage].orEmpty()) }
+                    .getOrDefault(VoiceLanguage.EN_IN),
+                speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.0f).coerceIn(0.75f, 1.5f),
+                autoSpeakReplies = prefs[Keys.voiceAutoSpeak] ?: false,
+                selectedSystemVoiceName = prefs[Keys.voiceSystemName].orEmpty(),
+                activeSttModelId = prefs[Keys.voiceSttModelId]?.takeIf { it.isNotBlank() } ?: "zipformer_en_in_int8",
+                activeTtsModelId = prefs[Keys.voiceTtsModelId]?.takeIf { it.isNotBlank() } ?: "piper_en_us_lessac_int8",
+            )
+            val updated = transform(current)
+            prefs[Keys.voiceSttEngine] = updated.sttEngine.name
+            prefs[Keys.voiceTtsEngine] = updated.ttsEngine.name
+            prefs[Keys.voiceLanguage] = updated.language.name
+            prefs[Keys.voiceSpeed] = updated.speechSpeed.coerceIn(0.75f, 1.5f)
+            prefs[Keys.voiceAutoSpeak] = updated.autoSpeakReplies
+            prefs[Keys.voiceSystemName] = updated.selectedSystemVoiceName
+            prefs[Keys.voiceSttModelId] = updated.activeSttModelId
+            prefs[Keys.voiceTtsModelId] = updated.activeTtsModelId
+        }
     }
 }

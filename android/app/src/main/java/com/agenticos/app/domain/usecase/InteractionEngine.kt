@@ -37,7 +37,6 @@ data class SurveyFormState(
     val errorsByField: Map<String, String> = emptyMap(),
     val isSubmitting: Boolean = false,
     val submitted: Boolean = false,
-    val submissionToken: String? = null,
 )
 
 object InteractionEngine {

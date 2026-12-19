@@ -14,6 +14,7 @@ from .config import Settings
 from .context_manager import assemble_context, estimate_tokens
 from .db import get_db
 from .gateway import acquire_nim_rate_slot, extract_inline_tool_calls
+from .mcp_client import collect_user_mcp_tools
 from .models_registry import (
     diagnose_model_unavailability,
     record_model_failure,
@@ -54,10 +55,6 @@ Operate systematically:
 
 
 _THINK_BLOCK_RE = re.compile(r"<think>([\s\S]*?)</think>", re.IGNORECASE)
-_SEARCH_ITEM_RE = re.compile(
-    r"^\d+\.\s+(.+?)\n\s+URL:\s+(https?://\S+)\n\s+Snippet:\s*(.+)$",
-    re.MULTILINE,
-)
 
 
 def _snapshot_workspace_files(settings: Settings, user_id: str) -> dict[str, int]:
@@ -102,11 +99,6 @@ def _collect_workspace_deltas(settings: Settings, user_id: str, before: dict[str
     return deltas
 
 
-def _filter_tools_by_plugins(plugins: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Filter agent tool schemas according to enabled user plugin toggles."""
-    return get_tool_definitions_for_mode("agent", plugins)
-
-
 def _split_completed_think(raw_text: str, reasoning_field: str | None) -> tuple[str, str]:
     """Extract (thinking_text, visible_text) from NIM message reasoning_content + <think> tags."""
     think_parts: list[str] = []
@@ -126,7 +118,6 @@ def _split_completed_think(raw_text: str, reasoning_field: str | None) -> tuple[
 _clean_tool_output_preview = clean_tool_output_preview
 _is_tool_error_output = is_tool_error_output
 _extract_tool_references = extract_tool_references
-_dedupe_references = dedupe_references
 _repair_tool_json = repair_tool_json
 
 
@@ -402,8 +393,35 @@ async def run_agent_task(
 
     yield {"event": "meta", "data": {"task_id": task_id, "model_id": model_id, "provider_id": provider_id}}
 
-    user_ext = await load_user_extensions(settings, user_id)
-    active_tools = _filter_tools_by_plugins(user_ext.get("plugins") or []) if enable_tools else []
+    user_ext = await load_user_extensions(settings, user_id, include_secrets=True)
+    user_role = "member"
+    async with get_db(settings.db_path) as rconn:
+        async with rconn.execute("SELECT role FROM users WHERE id = ?", (user_id,)) as rcur:
+            rrow = await rcur.fetchone()
+            if rrow:
+                user_role = str(rrow["role"] or "member")
+
+    mcp_tool_defs: list[dict[str, Any]] = []
+    mcp_targets = {}
+    if enable_tools and user_ext.get("mcp_servers"):
+        mcp_tool_defs, mcp_targets = await collect_user_mcp_tools(
+            settings=settings,
+            http_client=http_client,
+            user_id=user_id,
+            user_role=user_role,
+            mcp_servers=user_ext.get("mcp_servers"),
+            mode="agent",
+        )
+    active_tools = (
+        get_tool_definitions_for_mode("agent", user_ext.get("plugins") or [], extra_mcp_tools=mcp_tool_defs)
+        if enable_tools
+        else []
+    )
+    allowed_tool_names = {
+        str((td.get("function") or {}).get("name") or "")
+        for td in active_tools
+        if (td.get("function") or {}).get("name")
+    }
 
     ctx_stats: dict[str, Any] = {}
     if task_row["messages_snapshot_json"]:
@@ -472,6 +490,8 @@ async def run_agent_task(
         user_id=user_id,
         conversation_id=conversation_id,
         task_id=task_id,
+        user_role=user_role,
+        mcp_targets=mcp_targets,
     )
 
     url = f"{settings.nvidia_base_url.rstrip('/')}/chat/completions"
@@ -647,7 +667,20 @@ async def run_agent_task(
                 agent_messages.append({"role": "tool", "tool_call_id": tc_id, "content": err_txt})
                 continue
 
-            decision = evaluate_tool_policy(tool_name, args)
+            if tool_name not in allowed_tool_names:
+                blocked_msg = f"Tool '{tool_name}' is disabled by user plugin/mode settings."
+                await record_audit_log(settings, user_id, "agent.tool_blocked", "disabled_plugin", tool_name, blocked_msg)
+                await _record_step(settings, task_id, step_no, "act", tool_name, args, blocked_msg, 4, status="blocked")
+                yield {"event": "tool_result", "data": {"step_no": step_no, "tool_name": tool_name, "status": "blocked", "output_preview": blocked_msg}}
+                agent_messages.append({"role": "tool", "tool_call_id": tc_id, "content": f"POLICY BLOCKED: {blocked_msg}"})
+                continue
+
+            mcp_target = ctx.mcp_targets.get(tool_name)
+            decision = evaluate_tool_policy(
+                tool_name,
+                args,
+                mcp_read_only=(mcp_target.read_only_hint if mcp_target else None),
+            )
             if decision.blocked:
                 await record_audit_log(settings, user_id, "agent.tool_blocked", "blocked", tool_name, decision.reason)
                 await _record_step(settings, task_id, step_no, "act", tool_name, args, decision.reason, decision.tier, status="blocked")

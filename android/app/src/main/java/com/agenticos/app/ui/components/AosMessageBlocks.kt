@@ -56,8 +56,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.DeliverableFile
-import com.agenticos.app.domain.model.QuizBlock
-import com.agenticos.app.domain.model.QuizOption
 import com.agenticos.app.domain.model.SlidesVisualizerBlock
 import com.agenticos.app.ui.theme.LocalAtelierColors
 import com.agenticos.app.ui.theme.MonoTelemetryStyle
@@ -65,10 +63,8 @@ import com.agenticos.app.ui.theme.MonoTelemetryStyle
 @Composable
 fun AosRichMessageBody(
     contentText: String,
-    selectedQuizOptionIds: Set<String>,
     hapticsEnabled: Boolean,
     reducedMotion: Boolean,
-    onSelectQuizOption: (QuizBlock, QuizOption) -> Unit,
     onOpenFullscreenVisualizer: (title: String, html: String) -> Unit,
     modifier: Modifier = Modifier,
     originalUserPrompt: String? = null,
@@ -615,8 +611,14 @@ private fun PendingArtifactPlaceholder(label: String) {
 
 @Composable
 private fun formatInlineText(rawText: String): AnnotatedString {
-    val text = MathTextFormatter.formatInlineLatex(rawText)
     val codeBg = LocalAtelierColors.current.codeWell
+    return remember(rawText, codeBg) {
+        val text = MathTextFormatter.formatInlineLatex(rawText)
+        buildInlineAnnotatedString(text, codeBg)
+    }
+}
+
+private fun buildInlineAnnotatedString(text: String, codeBg: androidx.compose.ui.graphics.Color): AnnotatedString {
     return buildAnnotatedString {
         var idx = 0
         while (idx < text.length) {

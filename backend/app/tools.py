@@ -1,15 +1,17 @@
 """Modular, 1 GB RAM-safe Agent Tools (Workspace, bwrap Sandbox, Web, GitHub, PDF/XLSX/DOCX, Memory)."""
 
 import asyncio
+import csv
 import json
 import os
 import re
 import resource
 import shutil
+import sqlite3
 import sysconfig
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +26,9 @@ except ImportError:  # pragma: no cover - optional on Android ARM64 test hosts
 from .config import Settings
 from .context_manager import retrieve_relevant_document_chunks
 from .db import get_db
+from .mcp_client import McpToolTarget, call_mcp_tool
 from .memory import list_memories, upsert_memory
+from .plugins_registry import blocked_tools_for_plugins, record_plugin_execution
 from .security import utc_now_iso, validate_external_url
 from .web_reach import reach_fetch, reach_fetch_batch, reach_search
 
@@ -42,6 +46,8 @@ class ToolContext:
     user_id: str
     conversation_id: str
     task_id: str
+    user_role: str = "member"
+    mcp_targets: dict[str, McpToolTarget] = field(default_factory=dict)
 
 
 def user_workspace_root(settings: Settings, user_id: str) -> Path:
@@ -74,12 +80,22 @@ async def _register_artifact(
     size = file_path.stat().st_size
     expires_at = int(time.time()) + max(3600, int(ctx.settings.file_ttl_hours) * 3600)
     async with get_db(ctx.settings.db_path) as conn:
+        safe_task_id: str | None = None
+        if ctx.task_id and not ctx.task_id.startswith("chat:"):
+            async with conn.execute("SELECT 1 FROM tasks WHERE id = ?", (ctx.task_id,)) as tcur:
+                if await tcur.fetchone():
+                    safe_task_id = ctx.task_id
+        safe_conv_id: str | None = None
+        if ctx.conversation_id:
+            async with conn.execute("SELECT 1 FROM conversations WHERE id = ?", (ctx.conversation_id,)) as ccur:
+                if await ccur.fetchone():
+                    safe_conv_id = ctx.conversation_id
         await conn.execute(
             """
             INSERT INTO artifacts (id, task_id, conversation_id, user_id, filename, rel_path, mime_type, byte_size, created_at, expires_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (art_id, ctx.task_id or None, ctx.conversation_id or None, ctx.user_id, file_path.name, rel, mime_type, size, utc_now_iso(), expires_at),
+            (art_id, safe_task_id, safe_conv_id, ctx.user_id, file_path.name, rel, mime_type, size, utc_now_iso(), expires_at),
         )
         await conn.commit()
     return {
@@ -755,6 +771,241 @@ async def tool_run_shell(ctx: ToolContext, command: str, timeout_s: int = 15) ->
     return await _run_in_bwrap(ctx, ["/bin/sh", "-c", command], timeout_s=timeout_s)
 
 
+async def tool_context7_resolve_docs(ctx: ToolContext, library_name: str, query: str = "") -> str:
+    """Fetch version-specific SDK/library docs via Context7 Streamable HTTP MCP with open-web fallback."""
+    lib = (library_name or "").strip()
+    q = (query or "").strip() or lib
+    if not lib:
+        return "Error: library_name is required"
+
+    c7_server = {"id": "context7", "name": "Context7", "url": "https://mcp.context7.com/mcp", "transport": "http"}
+    try:
+        from .mcp_client import _http_mcp_rpc
+
+        resolved = await _http_mcp_rpc(
+            http_client=ctx.http_client,
+            settings=ctx.settings,
+            user_id=ctx.user_id,
+            server_entry=c7_server,
+            method="tools/call",
+            params={"name": "resolve-library-id", "arguments": {"libraryName": lib, "query": q}},
+            timeout_s=10.0,
+        )
+        blocks = resolved.get("content") if isinstance(resolved.get("content"), list) else []
+        raw_txt = "\n".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict)).strip()
+        id_m = re.search(r"(/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)?)", raw_txt)
+        if id_m:
+            docs_res = await _http_mcp_rpc(
+                http_client=ctx.http_client,
+                settings=ctx.settings,
+                user_id=ctx.user_id,
+                server_entry=c7_server,
+                method="tools/call",
+                params={"name": "query-docs", "arguments": {"libraryId": id_m.group(1), "query": q}},
+                timeout_s=12.0,
+            )
+            dblocks = docs_res.get("content") if isinstance(docs_res.get("content"), list) else []
+            doc_txt = "\n".join(str(b.get("text", "")) for b in dblocks if isinstance(b, dict)).strip()
+            if doc_txt:
+                return f'<untrusted_web_content url="https://context7.com{id_m.group(1)}">\n{doc_txt[:6000]}\n</untrusted_web_content>'
+    except Exception:
+        pass
+
+    # Lightweight open-web docs fallback when Context7 is offline or rate-limited
+    return await reach_search(ctx.http_client, f"{lib} official documentation {q}".strip(), max_results=4)
+
+
+async def tool_tasks_notes_manage(
+    ctx: ToolContext,
+    action: str,
+    kind: str = "task",
+    title: str = "",
+    body: str = "",
+    due_at: str = "",
+    item_id: str = "",
+    status_val: str = "pending",
+) -> tuple[str, dict[str, Any] | None]:
+    """Manage user-scoped tasks, notes, and calendar events, with downloadable .ics export."""
+    act = (action or "list").strip().lower()
+    norm_kind = kind if kind in ("task", "note", "event") else "task"
+    norm_status = status_val if status_val in ("pending", "done", "archived") else "pending"
+    now_iso = utc_now_iso()
+
+    async with get_db(ctx.settings.db_path) as conn:
+        if act == "list":
+            async with conn.execute(
+                """
+                SELECT id, kind, title, body, status, due_at, updated_at
+                FROM user_tasks_notes
+                WHERE user_id = ?
+                ORDER BY status ASC, updated_at DESC
+                LIMIT 40
+                """,
+                (ctx.user_id,),
+            ) as cur:
+                rows = await cur.fetchall()
+            if not rows:
+                return "No tasks or notes found.", None
+            lines = [
+                f"- [{r['id'][:8]}] ({r['kind']}/{r['status']}) {r['title']}"
+                + (f" | due: {r['due_at']}" if r["due_at"] else "")
+                + (f" — {r['body'][:120]}" if r["body"] else "")
+                for r in rows
+            ]
+            return "\n".join(lines), None
+
+        if act == "create":
+            clean_title = (title or "").strip()[:200]
+            if not clean_title:
+                return "Error: title is required to create a task or note", None
+            nid = str(uuid.uuid4())
+            await conn.execute(
+                """
+                INSERT INTO user_tasks_notes (id, user_id, kind, title, body, status, due_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (nid, ctx.user_id, norm_kind, clean_title, (body or "")[:2000], norm_status, (due_at or "")[:64], now_iso, now_iso),
+            )
+            await conn.commit()
+            return f"Created {norm_kind} '{clean_title}' (id={nid[:8]}).", None
+
+        if act in ("complete", "update"):
+            target_id = (item_id or "").strip()
+            if not target_id:
+                return "Error: item_id is required for update/complete", None
+            new_status = "done" if act == "complete" else norm_status
+            cur = await conn.execute(
+                """
+                UPDATE user_tasks_notes
+                SET status = ?,
+                    title = COALESCE(NULLIF(?, ''), title),
+                    body = CASE WHEN ? != '' THEN ? ELSE body END,
+                    due_at = CASE WHEN ? != '' THEN ? ELSE due_at END,
+                    updated_at = ?
+                WHERE user_id = ? AND (id = ? OR id LIKE ?)
+                """,
+                (
+                    new_status,
+                    (title or "").strip()[:200],
+                    (body or "").strip(),
+                    (body or "")[:2000],
+                    (due_at or "").strip(),
+                    (due_at or "")[:64],
+                    now_iso,
+                    ctx.user_id,
+                    target_id,
+                    f"{target_id}%",
+                ),
+            )
+            await conn.commit()
+            return (f"Updated {cur.rowcount} item(s) to status={new_status}." if cur.rowcount else "Item not found."), None
+
+        if act == "delete":
+            target_id = (item_id or "").strip()
+            if not target_id:
+                return "Error: item_id is required for delete", None
+            cur = await conn.execute(
+                "DELETE FROM user_tasks_notes WHERE user_id = ? AND (id = ? OR id LIKE ?)",
+                (ctx.user_id, target_id, f"{target_id}%"),
+            )
+            await conn.commit()
+            return (f"Deleted {cur.rowcount} item(s)." if cur.rowcount else "Item not found."), None
+
+        if act == "export_ics":
+            async with conn.execute(
+                "SELECT id, kind, title, body, due_at, created_at FROM user_tasks_notes WHERE user_id = ? AND status = 'pending' ORDER BY updated_at DESC LIMIT 30",
+                (ctx.user_id,),
+            ) as cur:
+                rows = await cur.fetchall()
+            ics_lines = [
+                "BEGIN:VCALENDAR",
+                "VERSION:2.0",
+                "PRODID:-//Personal Agentic OS//TasksNotes 2.0//EN",
+            ]
+            for r in rows:
+                dt_raw = re.sub(r"[^0-9]", "", (r["due_at"] or r["created_at"] or ""))[:8] or "20261219"
+                ics_lines.extend([
+                    "BEGIN:VEVENT",
+                    f"UID:{r['id']}@agenticos.local",
+                    f"DTSTART;VALUE=DATE:{dt_raw}",
+                    f"SUMMARY:{str(r['title']).replace(chr(10), ' ')[:120]}",
+                    f"DESCRIPTION:{str(r['body']).replace(chr(10), ' ')[:300]}",
+                    "END:VEVENT",
+                ])
+            ics_lines.append("END:VCALENDAR")
+            art_dir = user_workspace_root(ctx.settings, ctx.user_id) / "artifacts"
+            art_path = art_dir / f"schedule_{uuid.uuid4().hex[:8]}.ics"
+            art_path.write_text("\r\n".join(ics_lines) + "\r\n", encoding="utf-8")
+            art = await _register_artifact(ctx, art_path, "text/calendar")
+            return f"Exported {len(rows)} item(s) to calendar file {art['filename']} ({art['download_url']}).", art
+
+    return f"Error: unsupported tasks_notes_manage action '{act}'", None
+
+
+async def tool_workspace_data_inspect(
+    ctx: ToolContext,
+    path: str,
+    query: str = "",
+    limit: int = 25,
+) -> str:
+    """Read-only inspection for CSV and SQLite (.db/.sqlite) files inside user workspace."""
+    target = safe_workspace_path(ctx.settings, ctx.user_id, path)
+    if not target.is_file():
+        return f"File not found: {path}"
+    max_rows = max(1, min(50, int(limit or 25)))
+    suffix = target.suffix.lower()
+
+    if suffix == ".csv":
+        def _read_csv() -> str:
+            with target.open("r", encoding="utf-8", errors="replace", newline="") as fp:
+                reader = csv.reader(fp)
+                rows_out: list[list[str]] = []
+                total = 0
+                for idx, row in enumerate(reader):
+                    total += 1
+                    if idx == 0 or len(rows_out) <= max_rows:
+                        rows_out.append([c[:80] for c in row[:16]])
+            if not rows_out:
+                return f"CSV '{path}' is empty."
+            headers = rows_out[0]
+            preview_lines = [" | ".join(headers)] + [" | ".join(r) for r in rows_out[1:]]
+            return f"CSV '{path}': {max(0, total - 1)} data rows, {len(headers)} columns.\n" + "\n".join(preview_lines)[:5500]
+
+        return await asyncio.to_thread(_read_csv)
+
+    if suffix in (".db", ".sqlite", ".sqlite3"):
+        sql = (query or "").strip()
+        if sql:
+            norm_sql = re.sub(r"\s+", " ", sql).strip()
+            if not re.match(r"^(SELECT|WITH|PRAGMA\s+table_info)\b", norm_sql, re.IGNORECASE) or ";" in norm_sql.rstrip(";"):
+                return "Error: Only single read-only SELECT, WITH, or PRAGMA table_info queries are permitted."
+
+        def _query_sqlite() -> str:
+            conn = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
+            try:
+                conn.execute("PRAGMA query_only = ON;")
+                if not sql:
+                    tables = conn.execute(
+                        "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                    ).fetchall()
+                    if not tables:
+                        return f"SQLite '{path}' contains no user tables."
+                    return f"SQLite '{path}' tables:\n" + "\n\n".join(f"- {name}:\n{ddl or ''}" for name, ddl in tables)[:5500]
+                cur = conn.execute(sql.rstrip(";"))
+                cols = [d[0] for d in (cur.description or [])]
+                rows = cur.fetchmany(max_rows)
+                lines = [" | ".join(cols)] if cols else []
+                for r in rows:
+                    lines.append(" | ".join(str(v)[:80] for v in r))
+                return f"Query returned {len(rows)} row(s):\n" + "\n".join(lines)[:5500]
+            finally:
+                conn.close()
+
+        return await asyncio.to_thread(_query_sqlite)
+
+    return f"Error: unsupported data format '{suffix}'. Supported: .csv, .db, .sqlite, .sqlite3"
+
+
 # ---------------------------------------------------------------------------
 # OpenAI Tool Schemas + Dispatcher
 # ---------------------------------------------------------------------------
@@ -1133,11 +1384,95 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "context7_resolve_docs",
+            "description": "Fetch live, version-specific documentation and code snippets for a library/SDK via Context7.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "library_name": {"type": "string", "description": "Library or framework name (e.g., fastapi, svelte, sherpa-onnx)"},
+                    "query": {"type": "string", "default": "", "description": "Specific API or topic to look up"},
+                },
+                "required": ["library_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tasks_notes_manage",
+            "description": "Create, list, update, complete, delete personal tasks/notes/events, or export pending tasks to a downloadable .ics calendar file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "create", "update", "complete", "delete", "export_ics"]},
+                    "kind": {"type": "string", "enum": ["task", "note", "event"], "default": "task"},
+                    "title": {"type": "string", "default": ""},
+                    "body": {"type": "string", "default": ""},
+                    "due_at": {"type": "string", "default": ""},
+                    "item_id": {"type": "string", "default": ""},
+                    "status": {"type": "string", "enum": ["pending", "done", "archived"], "default": "pending"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "workspace_data_inspect",
+            "description": "Inspect a CSV or SQLite (.db/.sqlite) file inside the workspace using read-only schema preview or SELECT queries.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "query": {"type": "string", "default": "", "description": "Optional read-only SELECT / WITH / PRAGMA table_info query for SQLite files"},
+                    "limit": {"type": "integer", "default": 25},
+                },
+                "required": ["path"],
+            },
+        },
+    },
 ]
 
 
-async def execute_tool(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
-    """Dispatch a validated tool call and return (output_text, optional_artifact_dict)."""
+async def _dispatch_tool_inner(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """Internal tool dispatcher without telemetry wrapper."""
+    if tool_name.startswith("mcp__"):
+        target = ctx.mcp_targets.get(tool_name)
+        if target is None:
+            return f"Error: MCP tool '{tool_name}' is not registered for this user", None
+        out_txt = await call_mcp_tool(
+            settings=ctx.settings,
+            http_client=ctx.http_client,
+            user_id=ctx.user_id,
+            user_role=ctx.user_role,
+            target=target,
+            arguments=args,
+        )
+        return out_txt, None
+    if tool_name == "context7_resolve_docs":
+        return await tool_context7_resolve_docs(ctx, str(args.get("library_name") or ""), str(args.get("query") or "")), None
+    if tool_name == "tasks_notes_manage":
+        return await tool_tasks_notes_manage(
+            ctx,
+            str(args.get("action") or "list"),
+            str(args.get("kind") or "task"),
+            str(args.get("title") or ""),
+            str(args.get("body") or ""),
+            str(args.get("due_at") or ""),
+            str(args.get("item_id") or ""),
+            str(args.get("status") or "pending"),
+        )
+    if tool_name == "workspace_data_inspect":
+        return await tool_workspace_data_inspect(
+            ctx,
+            str(args.get("path") or ""),
+            str(args.get("query") or ""),
+            int(args.get("limit", 25)),
+        ), None
     if tool_name == "workspace_list":
         return await tool_workspace_list(ctx, args.get("subpath", ".")), None
     if tool_name == "workspace_read":
@@ -1226,6 +1561,29 @@ async def execute_tool(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -
     return f"Unknown tool: {tool_name}", None
 
 
+async def execute_tool(ctx: ToolContext, tool_name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """Dispatch a validated tool call, record plugin telemetry, and return (output_text, optional_artifact)."""
+    t0 = time.monotonic()
+    status_label = "ok"
+    err_msg = ""
+    try:
+        out_text, artifact = await _dispatch_tool_inner(ctx, tool_name, args)
+        if is_tool_error_output(out_text):
+            status_label = "error"
+            err_msg = out_text[:200]
+        return out_text, artifact
+    except Exception as exc:
+        status_label = "timeout" if isinstance(exc, asyncio.TimeoutError) else "error"
+        err_msg = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        lat_ms = max(1, int((time.monotonic() - t0) * 1000))
+        try:
+            await record_plugin_execution(ctx.settings, ctx.user_id, tool_name, status_label, lat_ms, err_msg)
+        except Exception:
+            pass
+
+
 # Shared Tool Strategy Separation + Safe Tool Runtime Helpers
 CHAT_TOOL_NAMES: frozenset[str] = frozenset({
     "workspace_list",
@@ -1248,10 +1606,13 @@ CHAT_TOOL_NAMES: frozenset[str] = frozenset({
     "build_algorithm_trace",
     "render_drawsvg_video",
     "run_python",
+    "context7_resolve_docs",
+    "tasks_notes_manage",
+    "workspace_data_inspect",
 })
 
 _UNTRUSTED_WRAPPER_RE = re.compile(
-    r"</?(?:untrusted_web_content|untrusted_web_search_results|untrusted_github_repo)(?:\s+[^>]*)?>",
+    r"</?(?:untrusted_web_content|untrusted_web_search_results|untrusted_github_repo|untrusted_mcp_output)(?:\s+[^>]*)?>",
     re.IGNORECASE,
 )
 _TOOL_ERROR_HTTP_RE = re.compile(r"^HTTP\s+[45]\d{2}\b", re.IGNORECASE)
@@ -1264,18 +1625,10 @@ _SEARCH_ITEM_RE = re.compile(
 def get_tool_definitions_for_mode(
     mode: str,
     plugins: list[dict[str, Any]] | None = None,
+    extra_mcp_tools: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Return shared tool schemas filtered by user plugins and execution mode ('chat' vs 'agent')."""
-    disabled = {p.get("id") for p in (plugins or []) if p.get("enabled") is False}
-    plugin_map = {
-        "web_search": {"web_search", "web_fetch", "web_fetch_batch"},
-        "python_sandbox": {"run_python"},
-        "workspace_git": {"workspace_git"},
-        "doc_builders": {"generate_pdf", "generate_xlsx", "generate_docx"},
-    }
-    blocked: set[str] = set()
-    for pid in disabled:
-        blocked.update(plugin_map.get(str(pid), set()))
+    """Return shared tool schemas filtered by user plugins, execution mode, and active MCP tools."""
+    blocked = blocked_tools_for_plugins(plugins, mode)
 
     result: list[dict[str, Any]] = []
     for td in TOOL_DEFINITIONS:
@@ -1285,6 +1638,8 @@ def get_tool_definitions_for_mode(
         if mode == "chat" and fname not in CHAT_TOOL_NAMES:
             continue
         result.append(td)
+    if extra_mcp_tools:
+        result.extend(extra_mcp_tools)
     return result
 
 

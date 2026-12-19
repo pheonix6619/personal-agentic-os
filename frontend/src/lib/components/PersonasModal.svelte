@@ -82,7 +82,7 @@
             {#each pendingLogs as entry (entry.id)}
               <div class="rounded-xl aos-surface border aos-border p-2.5 flex items-center justify-between gap-2">
                 <div class="min-w-0">
-                  <div class="font-medium truncate">{entry.persona_id}: {entry.slider_name}</div>
+                  <div class="font-medium truncate">{entry.persona_id}: {entry.slider_key || entry.slider_name}</div>
                   <div class="text-[11px] text-[var(--aos-muted)]">{entry.reason || ''}</div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">

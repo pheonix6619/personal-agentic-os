@@ -59,7 +59,7 @@ rm -rf "$FE_STAGE"
 
 if [ "$WITH_ANDROID" -eq 1 ]; then
   echo "=== [4/4] Android Unit Tests ==="
-  (cd "$ROOT_DIR/android" && env -u LD_PRELOAD gradle testDebugUnitTest --no-daemon --max-workers=1 -Dorg.gradle.jvmargs="-Xmx1024m -XX:MaxMetaspaceSize=448m")
+  (cd "$ROOT_DIR/android" && env -u LD_PRELOAD gradle testDebugUnitTest --no-daemon --max-workers=1)
 else
   echo "=== [4/4] Android Unit Tests (skipped; pass --with-android to execute) ==="
 fi

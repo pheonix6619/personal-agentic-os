@@ -5,13 +5,18 @@ import androidx.lifecycle.viewModelScope
 import com.agenticos.app.BuildConfig
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.AssistantPersonality
+import com.agenticos.app.domain.model.DeclarativePluginInstall
 import com.agenticos.app.domain.model.McpServerConfig
 import com.agenticos.app.domain.model.PluginConfig
 import com.agenticos.app.domain.model.UserExtensions
+import com.agenticos.app.domain.model.VoiceModelItem
+import com.agenticos.app.domain.model.VoiceModelKind
+import com.agenticos.app.domain.model.VoicePreferences
 import com.agenticos.app.domain.usecase.CheckServerHealthUseCase
 import com.agenticos.app.domain.usecase.ManageProfileSecurityUseCase
 import com.agenticos.app.domain.usecase.PersonalityManagerUseCase
 import com.agenticos.app.domain.usecase.PreferencesAndExtensionsUseCase
+import com.agenticos.app.domain.usecase.VoiceAssistantUseCase
 import com.agenticos.app.ui.components.DestructiveConfirmationRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -31,6 +36,7 @@ class SettingsViewModel @Inject constructor(
     private val profileSecurity: ManageProfileSecurityUseCase,
     private val prefsAndExtensions: PreferencesAndExtensionsUseCase,
     private val personalityManager: PersonalityManagerUseCase,
+    private val voiceAssistant: VoiceAssistantUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -41,8 +47,11 @@ class SettingsViewModel @Inject constructor(
 
     init {
         observePreferences()
+        observeVoiceState()
         observePersonalityConfig()
         loadInitialData()
+        voiceAssistant.refreshSystemVoices()
+        voiceAssistant.refreshModels()
     }
 
     fun onEvent(event: SettingsUiEvent) {
@@ -87,9 +96,28 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.TogglePlugin -> _state.update { st ->
                 st.copy(plugins = st.plugins.map { if (it.id == event.id) it.copy(enabled = event.enabled) else it })
             }
+            is SettingsUiEvent.SelectPluginCategory -> _state.update { it.copy(pluginCategoryFilter = event.category) }
             is SettingsUiEvent.ShowAddPluginDialog -> _state.update { it.copy(showAddPluginDialog = event.show) }
-            is SettingsUiEvent.AddPlugin -> addPlugin(event.name)
+            is SettingsUiEvent.InstallDeclarativePlugin -> installPlugin(event.spec)
+            is SettingsUiEvent.RequestUninstallPlugin -> confirmUninstallPlugin(event.plugin)
+            is SettingsUiEvent.DiscoverMcpTools -> discoverMcp(event.serverId)
             SettingsUiEvent.SaveExtensions -> saveExtensions()
+            is SettingsUiEvent.SelectSttEngine -> updateVoicePrefs { it.copy(sttEngine = event.engine) }
+            is SettingsUiEvent.SelectTtsEngine -> updateVoicePrefs { it.copy(ttsEngine = event.engine) }
+            is SettingsUiEvent.SelectVoiceLanguage -> updateVoicePrefs { it.copy(language = event.language) }
+            is SettingsUiEvent.SetSpeechSpeed -> updateVoicePrefs { it.copy(speechSpeed = event.speed.coerceIn(0.75f, 1.5f)) }
+            is SettingsUiEvent.ToggleAutoSpeak -> updateVoicePrefs { it.copy(autoSpeakReplies = event.enabled) }
+            is SettingsUiEvent.SelectSystemVoice -> updateVoicePrefs { it.copy(selectedSystemVoiceName = event.voiceName) }
+            is SettingsUiEvent.SelectActiveVoiceModel -> updateVoicePrefs { prefs ->
+                when (event.kind) {
+                    VoiceModelKind.STT -> prefs.copy(activeSttModelId = event.modelId)
+                    VoiceModelKind.TTS -> prefs.copy(activeTtsModelId = event.modelId)
+                    VoiceModelKind.VAD -> prefs
+                }
+            }
+            is SettingsUiEvent.DownloadVoiceModel -> downloadVoiceModel(event.modelId)
+            is SettingsUiEvent.CancelVoiceModelDownload -> voiceAssistant.cancelModelDownload(event.modelId)
+            is SettingsUiEvent.RequestDeleteVoiceModel -> confirmDeleteVoiceModel(event.item)
             SettingsUiEvent.ExportDiagnostics -> exportDiagnostics()
             SettingsUiEvent.DismissDiagnosticsPreview -> _state.update { it.copy(diagnosticReportPreview = null) }
             SettingsUiEvent.CheckAppUpdate -> checkAppUpdate()
@@ -312,6 +340,7 @@ class SettingsViewModel @Inject constructor(
                         quizEnabled = ext.quizEnabled,
                         mcpServers = ext.mcpServers,
                         plugins = ext.plugins,
+                        canUseStdioMcp = ext.canUseStdioMcp,
                         isLoadingExtensions = false,
                     )
                 }
@@ -414,18 +443,147 @@ class SettingsViewModel @Inject constructor(
             url = cleanUrl,
             transport = event.transport,
             enabled = true,
+            readOnly = event.readOnly,
+            authHeaderName = event.authHeaderName.ifBlank { "Authorization" },
+            authToken = event.authToken.trim(),
         )
         _state.update { it.copy(mcpServers = it.mcpServers + newEntry, showAttachMcpDialog = false) }
         saveExtensions()
     }
 
-    private fun addPlugin(rawName: String) {
-        val cleanName = rawName.trim()
-        if (cleanName.isEmpty()) return
-        val id = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(32)
-        val entry = PluginConfig(id = id, name = cleanName, enabled = true)
-        _state.update { it.copy(plugins = it.plugins + entry, showAddPluginDialog = false) }
-        saveExtensions()
+    private fun installPlugin(spec: DeclarativePluginInstall) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSavingExtensions = true, errorMessage = null, statusMessage = null) }
+            try {
+                val updated = prefsAndExtensions.installPlugin(spec)
+                _state.update {
+                    it.copy(
+                        plugins = updated.plugins,
+                        mcpServers = updated.mcpServers,
+                        canUseStdioMcp = updated.canUseStdioMcp,
+                        showAddPluginDialog = false,
+                        isSavingExtensions = false,
+                        statusMessage = "Installed plugin \"${spec.name}\"",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                _state.update {
+                    it.copy(
+                        isSavingExtensions = false,
+                        errorMessage = err.message ?: "Failed to install plugin",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun confirmUninstallPlugin(plugin: PluginConfig) {
+        if (plugin.isBuiltIn) return
+        _state.update {
+            it.copy(
+                pendingConfirmation = DestructiveConfirmationRequest(
+                    title = "Uninstall plugin?",
+                    explanation = "Remove \"${plugin.name}\" (${plugin.id}) and any linked plugin MCP endpoint.",
+                    reversibleNote = "You can reinstall the plugin manifest later.",
+                    confirmLabel = "Uninstall",
+                    onConfirm = {
+                        viewModelScope.launch {
+                            runCatching { prefsAndExtensions.uninstallPlugin(plugin.id) }
+                                .onSuccess { updated ->
+                                    _state.update { st ->
+                                        st.copy(
+                                            plugins = updated.plugins,
+                                            mcpServers = updated.mcpServers,
+                                            statusMessage = "Uninstalled \"${plugin.name}\"",
+                                        )
+                                    }
+                                }
+                                .onFailure { err ->
+                                    _state.update { st -> st.copy(errorMessage = err.message ?: "Failed to uninstall plugin") }
+                                }
+                        }
+                    },
+                )
+            )
+        }
+    }
+
+    private fun discoverMcp(serverId: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(discoveringMcpId = serverId, errorMessage = null) }
+            try {
+                val result = prefsAndExtensions.discoverMcpTools(serverId)
+                _state.update { st ->
+                    st.copy(
+                        discoveringMcpId = null,
+                        mcpDiscoveryResults = st.mcpDiscoveryResults + (serverId to result),
+                        statusMessage = "Discovered ${result.tools.size} MCP tool(s) in ${result.latencyMs} ms",
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                _state.update {
+                    it.copy(
+                        discoveringMcpId = null,
+                        errorMessage = err.message ?: "MCP discovery failed",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observeVoiceState() {
+        viewModelScope.launch {
+            prefsAndExtensions.observeVoicePreferences().collect { vp ->
+                _state.update { it.copy(voicePrefs = vp) }
+            }
+        }
+        viewModelScope.launch {
+            voiceAssistant.models.collect { models ->
+                _state.update { it.copy(voiceModels = models) }
+            }
+        }
+        viewModelScope.launch {
+            voiceAssistant.runtimeStatus.collect { status ->
+                if (status.availableSystemVoices.isNotEmpty()) {
+                    _state.update { it.copy(availableSystemVoices = status.availableSystemVoices) }
+                }
+            }
+        }
+    }
+
+    private fun updateVoicePrefs(transform: (VoicePreferences) -> VoicePreferences) {
+        viewModelScope.launch {
+            prefsAndExtensions.updateVoicePreferences(transform)
+        }
+    }
+
+    private fun downloadVoiceModel(modelId: String) {
+        viewModelScope.launch {
+            voiceAssistant.downloadOrUpdateModel(modelId)
+        }
+    }
+
+    private fun confirmDeleteVoiceModel(item: VoiceModelItem) {
+        _state.update {
+            it.copy(
+                pendingConfirmation = DestructiveConfirmationRequest(
+                    title = "Delete offline voice model?",
+                    explanation = "Delete \"${item.spec.name}\" (~${item.spec.sizeMb} MB) from local device storage.",
+                    reversibleNote = "You can re-download it anytime when online.",
+                    confirmLabel = "Delete Model",
+                    onConfirm = {
+                        viewModelScope.launch {
+                            voiceAssistant.deleteModel(item.spec.id)
+                            _state.update { st -> st.copy(statusMessage = "Removed ${item.spec.name} from device") }
+                        }
+                    },
+                )
+            )
+        }
     }
 
     private fun saveExtensions() {
@@ -450,6 +608,7 @@ class SettingsViewModel @Inject constructor(
                         quizEnabled = saved.quizEnabled,
                         mcpServers = saved.mcpServers,
                         plugins = saved.plugins,
+                        canUseStdioMcp = saved.canUseStdioMcp,
                         isSavingExtensions = false,
                         statusMessage = "Extensions & customizations saved",
                     )

@@ -264,6 +264,19 @@ data class McpServerDto(
     val url: String,
     val transport: String = "http",
     val enabled: Boolean = true,
+    @SerialName("read_only") val readOnly: Boolean = false,
+    @SerialName("auth_header_name") val authHeaderName: String = "Authorization",
+    @SerialName("auth_token") val authToken: String = "",
+    @SerialName("has_auth") val hasAuth: Boolean = false,
+    @SerialName("auth_hint") val authHint: String = "",
+)
+
+@Serializable
+data class PluginTelemetryDto(
+    @SerialName("runs_count") val runsCount: Int = 0,
+    @SerialName("avg_duration_ms") val avgDurationMs: Int = 0,
+    @SerialName("last_status") val lastStatus: String = "",
+    @SerialName("last_run_at") val lastRunAt: String = "",
 )
 
 @Serializable
@@ -271,6 +284,20 @@ data class PluginToggleDto(
     val id: String,
     val name: String,
     val enabled: Boolean = true,
+    val description: String = "",
+    val author: String = "",
+    val repository: String = "",
+    val license: String = "",
+    val version: String = "1.0.0",
+    val category: String = "productivity",
+    @SerialName("required_permissions") val requiredPermissions: List<String> = emptyList(),
+    val dependencies: List<String> = emptyList(),
+    @SerialName("resource_requirements") val resourceRequirements: String = "",
+    @SerialName("supported_modes") val supportedModes: List<String> = listOf("chat", "agent"),
+    @SerialName("execution_scope") val executionScope: String = "server",
+    @SerialName("requires_confirmation") val requiresConfirmation: Boolean = false,
+    @SerialName("built_in") val builtIn: Boolean = true,
+    val telemetry: PluginTelemetryDto = PluginTelemetryDto(),
 )
 
 @Serializable
@@ -281,6 +308,52 @@ data class ExtensionsDto(
     @SerialName("mcp_servers") val mcpServers: List<McpServerDto> = emptyList(),
     val plugins: List<PluginToggleDto> = emptyList(),
     @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("can_edit_global_prompt") val canEditGlobalPrompt: Boolean = false,
+    @SerialName("can_use_stdio_mcp") val canUseStdioMcp: Boolean = false,
+)
+
+@Serializable
+data class InstallPluginRequestDto(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val author: String = "Community",
+    val repository: String = "",
+    val license: String = "MIT",
+    val version: String = "1.0.0",
+    val category: String = "productivity",
+    @SerialName("required_permissions") val requiredPermissions: List<String> = emptyList(),
+    val dependencies: List<String> = emptyList(),
+    @SerialName("resource_requirements") val resourceRequirements: String = "Low",
+    @SerialName("supported_modes") val supportedModes: List<String> = listOf("chat", "agent"),
+    @SerialName("execution_scope") val executionScope: String = "mcp",
+    @SerialName("requires_confirmation") val requiresConfirmation: Boolean = true,
+    @SerialName("mcp_url") val mcpUrl: String = "",
+    @SerialName("mcp_transport") val mcpTransport: String = "http",
+    @SerialName("mcp_read_only") val mcpReadOnly: Boolean = false,
+)
+
+@Serializable
+data class InstallPluginResponseDto(
+    val ok: Boolean = false,
+    @SerialName("plugin_id") val pluginId: String = "",
+)
+
+@Serializable
+data class McpDiscoveredToolDto(
+    @SerialName("namespaced_name") val namespacedName: String = "",
+    @SerialName("raw_name") val rawName: String = "",
+    val description: String = "",
+    @SerialName("read_only") val readOnly: Boolean = false,
+)
+
+@Serializable
+data class McpDiscoverResponseDto(
+    val ok: Boolean = false,
+    @SerialName("server_id") val serverId: String = "",
+    @SerialName("latency_ms") val latencyMs: Int = 0,
+    @SerialName("tools_count") val toolsCount: Int = 0,
+    val tools: List<McpDiscoveredToolDto> = emptyList(),
 )
 
 @Serializable

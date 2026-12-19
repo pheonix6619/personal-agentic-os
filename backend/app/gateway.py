@@ -20,6 +20,7 @@ from httpx_sse import aconnect_sse
 from .config import Settings
 from .context_manager import estimate_tokens
 from .db import get_db
+from .mcp_client import collect_user_mcp_tools
 from .media import encode_nim_data_uri
 from .models_registry import (
     ModelEntry,
@@ -600,6 +601,8 @@ async def stream_nim_chat(
     temperature: float | None = None,
     enable_tools: bool = False,
     user_plugins: list[dict[str, Any]] | None = None,
+    user_mcp_servers: list[dict[str, Any]] | None = None,
+    user_role: str = "member",
     context_stats: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """
@@ -715,7 +718,22 @@ async def stream_nim_chat(
         "Accept": "text/event-stream",
     }
     safe_temp = 0.4 if temperature is None else round(max(0.20, min(0.70, float(temperature))), 2)
-    chat_tools = get_tool_definitions_for_mode("chat", user_plugins) if (enable_tools and model.supports_tool_calling) else []
+    mcp_tool_defs: list[dict[str, Any]] = []
+    mcp_targets = {}
+    if enable_tools and model.supports_tool_calling and user_id and user_mcp_servers:
+        mcp_tool_defs, mcp_targets = await collect_user_mcp_tools(
+            settings=settings,
+            http_client=client,
+            user_id=user_id,
+            user_role=user_role,
+            mcp_servers=user_mcp_servers,
+            mode="chat",
+        )
+    chat_tools = (
+        get_tool_definitions_for_mode("chat", user_plugins, extra_mcp_tools=mcp_tool_defs)
+        if (enable_tools and model.supports_tool_calling)
+        else []
+    )
     body: dict[str, Any] = {
         "model": model.model_id,
         "messages": outbound_messages,
@@ -753,6 +771,8 @@ async def stream_nim_chat(
             user_id=user_id,
             conversation_id=conversation_id,
             task_id=f"chat:{assistant_message_id}",
+            user_role=user_role,
+            mcp_targets=mcp_targets,
         )
         if user_id
         else None
@@ -881,7 +901,13 @@ async def stream_nim_chat(
                         )
                         alternatives_list = []
                         if requested_model and requested_model != "auto":
-                            _, diag_fail = await diagnose_model_unavailability(settings, requested_model, needs_vision, False)
+                            _, diag_fail = await diagnose_model_unavailability(
+                                settings,
+                                requested_model,
+                                needs_vision,
+                                False,
+                                user_id=user_id,
+                            )
                             alternatives_list = (diag_fail or {}).get("alternatives", [])
                         yield {
                             "event": "error",
@@ -1066,7 +1092,12 @@ async def stream_nim_chat(
                     t_status = "error"
                     t_ms = 1
                 else:
-                    decision = evaluate_tool_policy(t_name, t_args)
+                    mcp_target = tool_ctx.mcp_targets.get(t_name) if tool_ctx else None
+                    decision = evaluate_tool_policy(
+                        t_name,
+                        t_args,
+                        mcp_read_only=(mcp_target.read_only_hint if mcp_target else None),
+                    )
                     if t_name not in allowed_names or decision.blocked or decision.requires_approval:
                         t_out = f"POLICY BLOCKED: Tool '{t_name}' is blocked or requires explicit confirmation before execution."
                         t_status = "blocked"

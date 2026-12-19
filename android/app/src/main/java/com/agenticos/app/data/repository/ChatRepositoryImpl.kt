@@ -59,11 +59,18 @@ class ChatRepositoryImpl @Inject constructor(
         }
 
     override fun observeCachedMessages(conversationId: String): Flow<List<ChatMessage>> =
-        cacheDao.observeMessages(conversationId).map { list ->
+        kotlinx.coroutines.flow.combine(
+            cacheDao.observeMessages(conversationId),
+            preferencesStore.observePreferences(),
+        ) { list, prefs ->
+            val baseUrl = prefs.serverUrl.trimEnd('/')
             list.map { entity ->
                 val atts = runCatching {
                     json.decodeFromString(ListSerializer(AttachmentDto.serializer()), entity.attachmentsJson)
-                }.getOrDefault(emptyList()).map { AttachmentItem(it.id, it.filename, it.mimeType, it.byteSize, it.url) }
+                }.getOrDefault(emptyList()).map {
+                    val fullUrl = if (it.url.startsWith("/")) "$baseUrl${it.url}" else it.url
+                    AttachmentItem(it.id, it.filename, it.mimeType, it.byteSize, fullUrl)
+                }
                 val refs = runCatching {
                     json.decodeFromString(ListSerializer(ReferenceDto.serializer()), entity.referencesJson)
                 }.getOrDefault(emptyList()).map { SourceReference(it.type, it.title, it.url, it.detail) }

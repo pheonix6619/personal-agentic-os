@@ -39,6 +39,9 @@ TOOL_DEFAULT_TIERS: dict[str, int] = {
     "build_algorithm_trace": TIER_SANDBOX,
     "render_drawsvg_video": TIER_SANDBOX,
     "run_python": TIER_SANDBOX,
+    "context7_resolve_docs": TIER_ALLOWED,
+    "tasks_notes_manage": TIER_ALLOWED,
+    "workspace_data_inspect": TIER_ALLOWED,
     "workspace_delete": TIER_CONFIRM,
     "run_shell": TIER_CONFIRM,
 }
@@ -62,9 +65,19 @@ class PolicyDecision:
     reason: str
 
 
-def evaluate_tool_policy(tool_name: str, args: dict[str, Any]) -> PolicyDecision:
+def evaluate_tool_policy(
+    tool_name: str,
+    args: dict[str, Any],
+    *,
+    mcp_read_only: bool | None = None,
+) -> PolicyDecision:
     """Evaluate a proposed tool call and return its enforcement policy."""
-    tier = TOOL_DEFAULT_TIERS.get(tool_name)
+    if tool_name.startswith("mcp__"):
+        if mcp_read_only is None:
+            return PolicyDecision(TIER_BLOCKED, False, False, True, f"Unknown MCP tool '{tool_name}' is blocked.")
+        tier = TIER_ALLOWED if mcp_read_only else TIER_CONFIRM
+    else:
+        tier = TOOL_DEFAULT_TIERS.get(tool_name)
     if tier is None:
         return PolicyDecision(TIER_BLOCKED, False, False, True, f"Unknown tool '{tool_name}' is blocked.")
 

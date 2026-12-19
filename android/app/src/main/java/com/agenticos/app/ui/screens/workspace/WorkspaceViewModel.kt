@@ -8,16 +8,18 @@ import androidx.lifecycle.viewModelScope
 import com.agenticos.app.domain.model.ChatMessage
 import com.agenticos.app.domain.model.Conversation
 import com.agenticos.app.domain.model.DeliverableFile
+import com.agenticos.app.domain.model.DevicePluginActionRequest
+import com.agenticos.app.domain.model.DevicePluginId
 import com.agenticos.app.domain.model.MemoryEntry
 import com.agenticos.app.domain.model.PromptComposer
 import com.agenticos.app.domain.model.PromptTreeParser
-import com.agenticos.app.domain.model.QuizBlock
-import com.agenticos.app.domain.model.QuizOption
 import com.agenticos.app.domain.model.RequestLifecycleState
 import com.agenticos.app.domain.model.ResponseTiming
 import com.agenticos.app.domain.model.SseStreamEvent
 import com.agenticos.app.domain.model.ThemeMode
+import com.agenticos.app.domain.model.TtsPlaybackState
 import com.agenticos.app.domain.usecase.ConversationCatalogUseCase
+import com.agenticos.app.domain.usecase.DevicePluginUseCase
 import com.agenticos.app.domain.usecase.FilesVaultUseCase
 import com.agenticos.app.domain.usecase.ManageProfileSecurityUseCase
 import com.agenticos.app.domain.usecase.MemoryVaultUseCase
@@ -26,6 +28,7 @@ import com.agenticos.app.domain.usecase.PersonalityManagerUseCase
 import com.agenticos.app.domain.usecase.PreferencesAndExtensionsUseCase
 import com.agenticos.app.domain.usecase.StreamConversationTurnUseCase
 import com.agenticos.app.domain.usecase.UploadAttachmentUseCase
+import com.agenticos.app.domain.usecase.VoiceAssistantUseCase
 import com.agenticos.app.ui.components.DestructiveConfirmationRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -57,6 +60,8 @@ class WorkspaceViewModel @Inject constructor(
     private val filesVault: FilesVaultUseCase,
     private val prefsAndExtensions: PreferencesAndExtensionsUseCase,
     private val personalityManager: PersonalityManagerUseCase,
+    private val voiceAssistant: VoiceAssistantUseCase,
+    private val devicePlugin: DevicePluginUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(WorkspaceUiState())
@@ -73,6 +78,8 @@ class WorkspaceViewModel @Inject constructor(
 
     init {
         observePreferences()
+        observeVoicePreferences()
+        observeVoiceRuntimeStatus()
         observePersonalityConfig()
         observeCachedConversations()
         persistActiveConversationHandle()
@@ -132,14 +139,9 @@ class WorkspaceViewModel @Inject constructor(
             WorkspaceUiEvent.CloseSourcesSheet -> _state.update { it.copy(activeSourcesSheet = null) }
             is WorkspaceUiEvent.OpenPromptTreeSheet -> _state.update { it.copy(activePromptTreeSheet = event.tree) }
             WorkspaceUiEvent.ClosePromptTreeSheet -> _state.update { it.copy(activePromptTreeSheet = null) }
-            WorkspaceUiEvent.ToggleAgentMode -> toggleToolsSafely()
             is WorkspaceUiEvent.AttachImages -> uploadImages(event.uris)
             is WorkspaceUiEvent.RemovePendingImage -> _state.update { st ->
                 st.copy(pendingImages = st.pendingImages.filterNot { it.id == event.attachmentId })
-            }
-            is WorkspaceUiEvent.SelectQuizOption -> handleQuizSelection(event.quiz, event.option)
-            WorkspaceUiEvent.ClearQuizAttachment -> _state.update {
-                it.copy(selectedQuizSelections = emptyMap(), quizAttachmentSummary = null)
             }
             WorkspaceUiEvent.SendPrompt -> sendMessage()
             is WorkspaceUiEvent.SubmitStructuredPrompt -> sendStructuredPrompt(event.prompt, event.onError)
@@ -206,8 +208,41 @@ class WorkspaceViewModel @Inject constructor(
             is WorkspaceUiEvent.SaveOnboardingApiKey -> saveOnboardingApiKey(event.apiKey)
             WorkspaceUiEvent.CompleteTutorial -> completeTutorial()
             WorkspaceUiEvent.CycleTheme -> cycleTheme()
+            WorkspaceUiEvent.StartVoiceInput -> startVoiceListening()
+            WorkspaceUiEvent.StopVoiceInput -> stopVoiceListening()
+            WorkspaceUiEvent.CancelVoiceInput -> voiceAssistant.cancelListening()
+            WorkspaceUiEvent.RecordAudioPermissionDenied -> _effects.trySend(
+                WorkspaceUiEffect.ShowSnackbar("Microphone permission is needed for on-device voice input.")
+            )
+            is WorkspaceUiEvent.SpeakMessage -> speakOrToggleMessage(event.messageId, event.text)
+            WorkspaceUiEvent.StopSpeaking -> voiceAssistant.stopSpeaking()
+            is WorkspaceUiEvent.RunDevicePlugin -> handleDevicePlugin(event.request)
             WorkspaceUiEvent.NavigateToProfile -> _effects.trySend(WorkspaceUiEffect.NavigateToProfile)
             WorkspaceUiEvent.NavigateToSettings -> _effects.trySend(WorkspaceUiEffect.NavigateToSettings)
+        }
+    }
+
+    private fun observeVoicePreferences() {
+        viewModelScope.launch {
+            prefsAndExtensions.observeVoicePreferences().collect { voicePrefs ->
+                _state.update { it.copy(voicePrefs = voicePrefs) }
+            }
+        }
+    }
+
+    private fun observeVoiceRuntimeStatus() {
+        viewModelScope.launch {
+            var lastError: String? = null
+            voiceAssistant.runtimeStatus.collect { status ->
+                _state.update { it.copy(voiceStatus = status) }
+                val err = status.errorMessage
+                if (!err.isNullOrBlank() && err != lastError) {
+                    lastError = err
+                    _effects.send(WorkspaceUiEffect.ShowSnackbar(err))
+                } else if (err.isNullOrBlank()) {
+                    lastError = null
+                }
+            }
         }
     }
 
@@ -220,7 +255,6 @@ class WorkspaceViewModel @Inject constructor(
                         st.copy(
                             preferences = prefs,
                             selectedModelId = prefs.selectedModelId.ifBlank { "auto" },
-                            agentMode = prefs.toolsEnabled,
                             thinkingEnabled = prefs.thinkingEnabled,
                             toolsEnabled = prefs.toolsEnabled,
                         )
@@ -259,7 +293,6 @@ class WorkspaceViewModel @Inject constructor(
                     it.copy(
                         preferences = prefs,
                         selectedModelId = prefs.selectedModelId.ifBlank { "auto" },
-                        agentMode = prefs.toolsEnabled,
                         thinkingEnabled = prefs.thinkingEnabled,
                         toolsEnabled = prefs.toolsEnabled,
                         currentUser = cachedUser ?: it.currentUser,
@@ -353,12 +386,12 @@ class WorkspaceViewModel @Inject constructor(
         val selected = _state.value.selectedModelId
         val activeObj = if (selected == "auto") null else _state.value.models.firstOrNull { it.modelId == selected }
         if (activeObj != null && !activeObj.supportsToolCalling) {
-            _state.update { it.copy(toolsEnabled = false, agentMode = false) }
+            _state.update { it.copy(toolsEnabled = false) }
             _effects.trySend(WorkspaceUiEffect.ShowSnackbar("${activeObj.displayName} does not support tool calling."))
             return
         }
         val nextTools = !_state.value.toolsEnabled
-        _state.update { it.copy(toolsEnabled = nextTools, agentMode = nextTools) }
+        _state.update { it.copy(toolsEnabled = nextTools) }
         viewModelScope.launch {
             runCatching {
                 prefsAndExtensions.updatePreferences { it.copy(toolsEnabled = nextTools, agentModeEnabled = nextTools) }
@@ -392,10 +425,6 @@ class WorkspaceViewModel @Inject constructor(
             editMessageId = origMessageId,
             onFailure = null,
         )
-    }
-
-    private fun toggleAgentModeSafely() {
-        toggleToolsSafely()
     }
 
     private fun selectPersonalityMidConversation(personalityId: String) {
@@ -554,43 +583,13 @@ class WorkspaceViewModel @Inject constructor(
         }
     }
 
-    private fun handleQuizSelection(quiz: QuizBlock, option: QuizOption) {
-        _state.update { st ->
-            val key = "${quiz.id}:${option.id}"
-            val updatedMap = st.selectedQuizSelections.toMutableMap()
-            if (!quiz.multiSelect) {
-                updatedMap.keys.filter { it.startsWith("${quiz.id}:") }.forEach { updatedMap.remove(it) }
-                updatedMap[key] = "${option.id}. ${option.label}"
-            } else {
-                if (updatedMap.containsKey(key)) updatedMap.remove(key)
-                else updatedMap[key] = "${option.id}. ${option.label}"
-            }
-            val summary = when {
-                updatedMap.isEmpty() -> null
-                updatedMap.size == 1 -> "Quiz: ${updatedMap.values.first()}"
-                else -> "Quiz answers (${updatedMap.size})"
-            }
-            st.copy(selectedQuizSelections = updatedMap, quizAttachmentSummary = summary)
-        }
-    }
-
     private fun sendMessage() {
         val current = _state.value
         if (current.activeRequestId != null || current.isStreaming) {
             _effects.trySend(WorkspaceUiEffect.ShowSnackbar("Finish or stop the current request first."))
             return
         }
-        val quizAnswers = current.selectedQuizSelections.values.toList()
-        val combinedText = buildString {
-            if (quizAnswers.isNotEmpty()) {
-                append("Selected option(s): ")
-                append(quizAnswers.joinToString("; "))
-            }
-            if (current.promptText.isNotBlank()) {
-                if (isNotEmpty()) append("\n\n")
-                append(current.promptText.trim())
-            }
-        }
+        val combinedText = current.promptText.trim()
         if (combinedText.isBlank() && current.pendingImages.isEmpty()) return
 
         executeOutboundTurn(
@@ -695,8 +694,6 @@ class WorkspaceViewModel @Inject constructor(
                         messages = prefixMsgs + optimisticUser + optimisticAssistant,
                         promptText = if (clearComposerOnLaunch) "" else st.promptText,
                         pendingImages = if (clearComposerOnLaunch) emptyList() else st.pendingImages,
-                        selectedQuizSelections = if (clearComposerOnLaunch) emptyMap() else st.selectedQuizSelections,
-                        quizAttachmentSummary = if (clearComposerOnLaunch) null else st.quizAttachmentSummary,
                     )
                 }
 
@@ -757,7 +754,7 @@ class WorkspaceViewModel @Inject constructor(
             .lastOrNull { it.role == "user" }?.contentText.orEmpty()
 
         val requestId = UUID.randomUUID().toString()
-        val capturedMode = if (current.agentMode && targetMsg.id.startsWith("local-")) "agent" else "chat"
+        val capturedMode = if (current.toolsEnabled && targetMsg.id.startsWith("local-")) "agent" else "chat"
         val capturedModel = current.selectedModelId.ifBlank { "auto" }
 
         _state.update { st ->
@@ -1027,6 +1024,11 @@ class WorkspaceViewModel @Inject constructor(
                             }
                             refreshConversations()
                             refreshFiles()
+                            val completedText = _state.value.messages.firstOrNull { it.id == targetAssistantId }?.contentText.orEmpty()
+                            val voicePrefs = _state.value.voicePrefs
+                            if (voicePrefs.autoSpeakReplies && completedText.isNotBlank()) {
+                                voiceAssistant.speak(targetAssistantId, completedText, voicePrefs)
+                            }
                             runCatching { conversationCatalog.loadMessages(conversationId) }.onSuccess { (conv, synced) ->
                                 // Guard against racing with a newly launched request on the same conversation.
                                 if (_state.value.activeRequestId == null) {
@@ -1169,7 +1171,6 @@ class WorkspaceViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     selectedModelId = cleanId,
-                    agentMode = nextToolsEnabled,
                     toolsEnabled = nextToolsEnabled,
                     showModelSheet = false,
                 )
@@ -1406,6 +1407,64 @@ class WorkspaceViewModel @Inject constructor(
             val current = _state.value.preferences?.themeMode ?: ThemeMode.DARK
             val next = if (current == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
             prefsAndExtensions.updatePreferences { it.copy(themeMode = next) }
+        }
+    }
+
+    private fun appendTranscriptToPrompt(transcript: String) {
+        val clean = transcript.trim()
+        if (clean.isEmpty()) return
+        _state.update { st ->
+            val separator = if (st.promptText.isBlank()) "" else " "
+            st.copy(promptText = st.promptText.trimEnd() + separator + clean)
+        }
+    }
+
+    private fun startVoiceListening() {
+        voiceAssistant.startListening(_state.value.voicePrefs, ::appendTranscriptToPrompt)
+    }
+
+    private fun stopVoiceListening() {
+        voiceAssistant.stopListening(::appendTranscriptToPrompt)
+    }
+
+    private fun speakOrToggleMessage(messageId: String, text: String) {
+        val status = _state.value.voiceStatus
+        if (status.ttsState == TtsPlaybackState.SPEAKING && status.speakingMessageId == messageId) {
+            voiceAssistant.stopSpeaking()
+        } else {
+            voiceAssistant.speak(messageId, text, _state.value.voicePrefs)
+        }
+    }
+
+    private fun handleDevicePlugin(request: DevicePluginActionRequest) {
+        if (request.pluginId.requiresConfirmation) {
+            _state.update {
+                it.copy(
+                    pendingConfirmation = DestructiveConfirmationRequest(
+                        title = "Run ${request.pluginId.title}?",
+                        explanation = request.title.ifBlank { "Execute local Android plugin action (${request.target})." },
+                        reversibleNote = "Local device action runs on your phone without uploading private hardware state unless you send the message.",
+                        confirmLabel = "Run Action",
+                        onConfirm = { executeConfirmedDevicePlugin(request) },
+                    )
+                )
+            }
+        } else {
+            executeConfirmedDevicePlugin(request)
+        }
+    }
+
+    private fun executeConfirmedDevicePlugin(request: DevicePluginActionRequest) {
+        val result = devicePlugin.execute(request)
+        if (result.success && request.pluginId == DevicePluginId.DEVICE_INFO) {
+            _state.update { st ->
+                val block = "[Device Context]\n${result.message}"
+                val nextPrompt = if (st.promptText.isBlank()) block else "${st.promptText.trimEnd()}\n\n$block"
+                st.copy(promptText = nextPrompt)
+            }
+            _effects.trySend(WorkspaceUiEffect.ShowSnackbar("Inserted local device diagnostics into composer"))
+        } else {
+            _effects.trySend(WorkspaceUiEffect.ShowSnackbar(result.message))
         }
     }
 }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -102,7 +101,6 @@ fun AuthScreen(
 ) {
     val semantic = LocalAtelierColors.current
     val clipboard = LocalClipboardManager.current
-    var serverUrlVisible by remember { mutableStateOf(false) }
 
     if (!state.generatedRecoveryCode.isNullOrBlank()) {
         AlertDialog(
@@ -292,21 +290,12 @@ fun AuthScreen(
                                 label = { Text(stringResource(R.string.label_server_url)) },
                                 textStyle = MonoTelemetryStyle,
                                 singleLine = true,
-                                visualTransformation = if (serverUrlVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = { serverUrlVisible = !serverUrlVisible }) {
-                                            Icon(
-                                                imageVector = if (serverUrlVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                                contentDescription = if (serverUrlVisible) "Hide server URL" else "Show server URL",
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = { onEvent(AuthUiEvent.CheckServerConnection) },
-                                            enabled = state.connectionState != ConnectionProbeState.CHECKING,
-                                        ) {
-                                            Text(stringResource(R.string.action_check))
-                                        }
+                                    TextButton(
+                                        onClick = { onEvent(AuthUiEvent.CheckServerConnection) },
+                                        enabled = state.connectionState != ConnectionProbeState.CHECKING,
+                                    ) {
+                                        Text(stringResource(R.string.action_check))
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),

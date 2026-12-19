@@ -1,6 +1,7 @@
 # Buddy (Personal Agentic OS)
 
-- **Current Version:** `v1.9.0` (`versionCode = 16`)
+- **Current Version:** `v2.0.0` (`versionCode = 18`)
+- **Major v2.0.0 Highlights:** Modular Plugin & MCP Registry (Streamable HTTP/SSE + owner-only stdio, Context7 docs, Tasks/Notes/.ics, CSV/SQLite inspector, Android local device tools), On-Device Hybrid Voice Intelligence (Android System STT/TTS + downloadable Sherpa-ONNX offline models for English, Indian English, and Telugu), and full codebase audit & optimization.
 - **Main Author:** Naga Chaithanya kanchanapally (`chaithanyakanchanapally2.0@gmail.com`)
 - **Engineering Partner / Co-Author:** Antigravity (`agy`)
 

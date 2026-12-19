@@ -1,23 +1,24 @@
 package com.agenticos.app.ui.screens.workspace
 
 import android.net.Uri
+import com.agenticos.app.data.voice.VoiceRuntimeStatus
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.AttachmentItem
 import com.agenticos.app.domain.model.ChatMessage
 import com.agenticos.app.domain.model.Conversation
 import com.agenticos.app.domain.model.DeliverableFile
+import com.agenticos.app.domain.model.DevicePluginActionRequest
 import com.agenticos.app.domain.model.LocalPersonalityConfig
 import com.agenticos.app.domain.model.MemoryEntry
 import com.agenticos.app.domain.model.ModelAlternative
 import com.agenticos.app.domain.model.ModelEntry
 import com.agenticos.app.domain.model.PendingApproval
 import com.agenticos.app.domain.model.PromptTree
-import com.agenticos.app.domain.model.QuizBlock
-import com.agenticos.app.domain.model.QuizOption
 import com.agenticos.app.domain.model.RequestLifecycleState
 import com.agenticos.app.domain.model.SlidesVisualizerBlock
 import com.agenticos.app.domain.model.SourceReference
 import com.agenticos.app.domain.model.UserProfile
+import com.agenticos.app.domain.model.VoicePreferences
 import com.agenticos.app.ui.components.DestructiveConfirmationRequest
 import java.io.File
 
@@ -59,7 +60,6 @@ data class WorkspaceUiState(
     val selectedModelId: String = "auto",
     val isProbingModel: Boolean = false,
     val probeStatus: String = "",
-    val agentMode: Boolean = false,
     val thinkingEnabled: Boolean = true,
     val toolsEnabled: Boolean = true,
     val promptText: String = "",
@@ -70,8 +70,6 @@ data class WorkspaceUiState(
     val activePromptTreeSheet: PromptTree? = null,
     val pendingImages: List<AttachmentItem> = emptyList(),
     val isUploadingImage: Boolean = false,
-    val selectedQuizSelections: Map<String, String> = emptyMap(),
-    val quizAttachmentSummary: String? = null,
     val requestLifecycle: RequestLifecycleState = RequestLifecycleState.IDLE,
     val activeRequestId: String? = null,
     val activeRequestMode: String? = null,
@@ -100,6 +98,8 @@ data class WorkspaceUiState(
     val fullscreenVisualizer: FullscreenVisualizerState? = null,
     val fullscreenTable: FullscreenTableState? = null,
     val fullscreenSlides: SlidesVisualizerBlock? = null,
+    val voicePrefs: VoicePreferences = VoicePreferences(),
+    val voiceStatus: VoiceRuntimeStatus = VoiceRuntimeStatus(),
 )
 
 sealed interface WorkspaceUiEvent {
@@ -123,11 +123,8 @@ sealed interface WorkspaceUiEvent {
     data object CloseSourcesSheet : WorkspaceUiEvent
     data class OpenPromptTreeSheet(val tree: PromptTree) : WorkspaceUiEvent
     data object ClosePromptTreeSheet : WorkspaceUiEvent
-    data object ToggleAgentMode : WorkspaceUiEvent
     data class AttachImages(val uris: List<Uri>) : WorkspaceUiEvent
     data class RemovePendingImage(val attachmentId: String) : WorkspaceUiEvent
-    data class SelectQuizOption(val quiz: QuizBlock, val option: QuizOption) : WorkspaceUiEvent
-    data object ClearQuizAttachment : WorkspaceUiEvent
     data object SendPrompt : WorkspaceUiEvent
     data class SubmitStructuredPrompt(val prompt: String, val onError: () -> Unit = {}) : WorkspaceUiEvent
     data object StopStreaming : WorkspaceUiEvent
@@ -171,6 +168,13 @@ sealed interface WorkspaceUiEvent {
     data class SaveOnboardingApiKey(val apiKey: String) : WorkspaceUiEvent
     data object CompleteTutorial : WorkspaceUiEvent
     data object CycleTheme : WorkspaceUiEvent
+    data object StartVoiceInput : WorkspaceUiEvent
+    data object StopVoiceInput : WorkspaceUiEvent
+    data object CancelVoiceInput : WorkspaceUiEvent
+    data object RecordAudioPermissionDenied : WorkspaceUiEvent
+    data class SpeakMessage(val messageId: String, val text: String) : WorkspaceUiEvent
+    data object StopSpeaking : WorkspaceUiEvent
+    data class RunDevicePlugin(val request: DevicePluginActionRequest) : WorkspaceUiEvent
     data object NavigateToProfile : WorkspaceUiEvent
     data object NavigateToSettings : WorkspaceUiEvent
 }

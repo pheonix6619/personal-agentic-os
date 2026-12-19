@@ -8,6 +8,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -62,44 +63,50 @@ fun AtelierTheme(
         ThemeMode.LIGHT -> false
     }
 
-    val harmonic = personalityHarmonicPalette(activePersonalityId, isDark, activePersonalityAccentHex)
+    val harmonic = remember(activePersonalityId, isDark, activePersonalityAccentHex) {
+        personalityHarmonicPalette(activePersonalityId, isDark, activePersonalityAccentHex)
+    }
     val context = LocalContext.current
-    val colorScheme = if (useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        if (isDark) atelierDarkColorScheme(accentPreset, harmonic) else atelierLightColorScheme(accentPreset, harmonic)
+    val colorScheme = remember(useDynamicColor, isDark, accentPreset, harmonic) {
+        if (useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            if (isDark) atelierDarkColorScheme(accentPreset, harmonic) else atelierLightColorScheme(accentPreset, harmonic)
+        }
     }
 
-    val semantic = if (isDark) {
-        AtelierSemanticColors(
-            isDark = true,
-            signal = harmonic.signal,
-            telemetrySky = harmonic.thinkingTone,
-            uiHeading = harmonic.uiHeading,
-            warningAmber = Color(0xFFF59E0B),
-            errorCoral = Color(0xFFFF453A),
-            agentContainer = harmonic.agentContainer,
-            agentBorder = harmonic.agentBorder,
-            codeWell = colorScheme.surfaceContainerLowest,
-            codeText = Color(0xFFE6EDF3),
-            quizSelectedSurface = harmonic.surfaceTint,
-            topEdgeSheen = Color(0x14FFFFFF),
-        )
-    } else {
-        AtelierSemanticColors(
-            isDark = false,
-            signal = harmonic.signal,
-            telemetrySky = harmonic.thinkingTone,
-            uiHeading = harmonic.uiHeading,
-            warningAmber = Color(0xFFB45309),
-            errorCoral = Color(0xFFDC2626),
-            agentContainer = harmonic.agentContainer,
-            agentBorder = harmonic.agentBorder,
-            codeWell = colorScheme.surfaceContainerLowest,
-            codeText = Color(0xFF14181F),
-            quizSelectedSurface = harmonic.surfaceTint,
-            topEdgeSheen = Color(0x0F000000),
-        )
+    val semantic = remember(isDark, harmonic, colorScheme) {
+        if (isDark) {
+            AtelierSemanticColors(
+                isDark = true,
+                signal = harmonic.signal,
+                telemetrySky = harmonic.thinkingTone,
+                uiHeading = harmonic.uiHeading,
+                warningAmber = Color(0xFFF59E0B),
+                errorCoral = Color(0xFFFF453A),
+                agentContainer = harmonic.agentContainer,
+                agentBorder = harmonic.agentBorder,
+                codeWell = colorScheme.surfaceContainerLowest,
+                codeText = Color(0xFFE6EDF3),
+                quizSelectedSurface = harmonic.surfaceTint,
+                topEdgeSheen = Color(0x14FFFFFF),
+            )
+        } else {
+            AtelierSemanticColors(
+                isDark = false,
+                signal = harmonic.signal,
+                telemetrySky = harmonic.thinkingTone,
+                uiHeading = harmonic.uiHeading,
+                warningAmber = Color(0xFFB45309),
+                errorCoral = Color(0xFFDC2626),
+                agentContainer = harmonic.agentContainer,
+                agentBorder = harmonic.agentBorder,
+                codeWell = colorScheme.surfaceContainerLowest,
+                codeText = Color(0xFF14181F),
+                quizSelectedSurface = harmonic.surfaceTint,
+                topEdgeSheen = Color(0x0F000000),
+            )
+        }
     }
 
     CompositionLocalProvider(LocalAtelierColors provides semantic) {

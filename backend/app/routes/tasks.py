@@ -20,7 +20,9 @@ from ..gateway import (
     release_user_nim_turn,
     reserve_user_nim_turn,
 )
+from ..mcp_client import collect_user_mcp_tools
 from ..policy import TIER_CONFIRM, resolve_approval_request
+from ..routes.extensions import load_user_extensions
 from ..security import AuthenticatedUser, get_current_user, limiter, utc_now_iso
 from ..tools import ToolContext, execute_tool, user_workspace_root
 
@@ -233,12 +235,23 @@ async def approve_and_resume_task(
     args = json.loads(resolved["args_json"])
 
     if resolved["decision"] == "approved":
+        user_ext = await load_user_extensions(settings, user.user_id, include_secrets=True)
+        _, mcp_targets = await collect_user_mcp_tools(
+            settings=settings,
+            http_client=request.app.state.http_client,
+            user_id=user.user_id,
+            user_role=user.role,
+            mcp_servers=user_ext.get("mcp_servers"),
+            mode="agent",
+        )
         ctx = ToolContext(
             settings=settings,
             http_client=request.app.state.http_client,
             user_id=user.user_id,
             conversation_id=task_row["conversation_id"],
             task_id=task_id,
+            user_role=user.role,
+            mcp_targets=mcp_targets,
         )
         try:
             out_text, _ = await execute_tool(ctx, resolved["tool_name"], args)

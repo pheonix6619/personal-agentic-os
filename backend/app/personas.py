@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -240,8 +241,9 @@ def build_markdown_from_fields(
     )
 
 
-def load_builtin_personas() -> dict[str, ParsedPersona]:
-    """Read all shipped `.md` personas from `backend/app/personas_data/`."""
+@lru_cache(maxsize=1)
+def _load_builtin_personas_cached() -> dict[str, ParsedPersona]:
+    """Read and cache all shipped `.md` personas from `backend/app/personas_data/`."""
     builtins: dict[str, ParsedPersona] = {}
     if not PERSONAS_DIR.is_dir():
         return builtins
@@ -250,6 +252,11 @@ def load_builtin_personas() -> dict[str, ParsedPersona]:
         parsed = parse_persona_markdown(raw, fallback_id=path.stem, is_built_in=True)
         builtins[parsed.persona_id] = parsed
     return builtins
+
+
+def load_builtin_personas() -> dict[str, ParsedPersona]:
+    """Return built-in `.md` personas (shallow copy of cached immutable parses)."""
+    return dict(_load_builtin_personas_cached())
 
 
 async def get_user_persona(

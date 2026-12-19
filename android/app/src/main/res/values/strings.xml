@@ -143,4 +143,25 @@
     <string name="action_attach_mcp">Attach MCP</string>
     <string name="section_plugins">Plugins &amp; Tools</string>
     <string name="action_save_extensions">Save Extensions</string>
+    <string name="cd_voice_input">Voice input</string>
+    <string name="cd_stop_voice">Stop voice playback</string>
+    <string name="action_speak">Speak</string>
+    <string name="action_stop_speaking">Stop</string>
+    <string name="action_share_reply">Share</string>
+    <string name="voice_listening_label">Listening…</string>
+    <string name="voice_processing_label">Processing speech…</string>
+    <string name="voice_speaking_label">Speaking reply…</string>
+    <string name="voice_cancel">Cancel</string>
+    <string name="voice_done">Done</string>
+    <string name="voice_permission_denied_msg">Microphone permission is needed for on-device voice input.</string>
+    <string name="device_tools_chip">Device</string>
+    <string name="section_voice_speech">Voice &amp; Speech</string>
+    <string name="label_stt_engine">Speech-to-Text Engine</string>
+    <string name="label_tts_engine">Text-to-Speech Engine</string>
+    <string name="label_voice_language">Voice Language</string>
+    <string name="label_speech_speed">Speech Speed</string>
+    <string name="label_auto_speak">Auto-speak assistant replies</string>
+    <string name="section_offline_voice_models">Offline Voice Models</string>
+    <string name="action_install_plugin">Install Plugin</string>
+    <string name="action_discover_tools">Discover</string>
 </resources>

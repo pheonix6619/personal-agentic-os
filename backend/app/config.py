@@ -65,11 +65,7 @@ class Settings(BaseSettings):
     target_nim_image_kb: int = 165  # safe margin below ~180-200 KB NVCF ceiling
     max_images_per_message: int = 4
 
-    # External fallback (explicit opt-in only, disabled by default per Decision 5A)
-    enable_external_fallback: bool = False
-
-    # Per-user API key enforcement (strictly per-user) & ephemeral file expiration (TTL)
-    require_user_api_key: bool = True
+    # Ephemeral file expiration (TTL)
     file_ttl_hours: int = 48
     file_cleanup_interval_s: int = 300
 

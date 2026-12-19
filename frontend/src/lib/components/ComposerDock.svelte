@@ -17,6 +17,15 @@
     rateLimitCountdownSec = 0,
     rateLimitMessage = '',
     nimQuota = null,
+    voiceRecording = false,
+    voiceInterimText = '',
+    voiceSupported = false,
+    voiceError = '',
+    voiceLang = $bindable('en-IN'),
+    autoSpeak = false,
+    onToggleVoiceRecord = () => {},
+    onCancelVoiceRecord = () => {},
+    onToggleAutoSpeak = () => {},
     onToggleThinking = () => {},
     onToggleTools = () => {},
     onOpenPersonas = () => {},
@@ -38,7 +47,38 @@
     {#if pendingAttachments.length > 0}
       <div class="flex flex-wrap gap-2">
         {#each pendingAttachments as att (att.id)}
-          <div class="relative">
+          <button
+          type="button"
+          disabled={streaming}
+          onclick={onToggleAutoSpeak}
+          aria-pressed={autoSpeak}
+          title="Auto-speak completed replies"
+          class="h-8 rounded-lg border px-2 text-xs font-medium transition-colors flex items-center gap-1 {autoSpeak
+            ? 'border-[var(--aos-signal)] bg-[var(--aos-signal-soft)] text-[var(--aos-signal)]'
+            : 'aos-border aos-elevated text-[var(--aos-muted)]'}"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          </svg>
+          <span class="hidden sm:inline">Speak</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={streaming || !voiceSupported}
+          onclick={onToggleVoiceRecord}
+          aria-pressed={voiceRecording}
+          title={voiceSupported ? 'Voice input (on-device / browser speech)' : 'Voice input not supported in this browser'}
+          class="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors {voiceRecording
+            ? 'border-[var(--aos-danger)] bg-[var(--aos-danger)]/15 text-[var(--aos-danger)]'
+            : 'aos-border hover:bg-[var(--aos-elevated)]'} {voiceSupported ? '' : 'opacity-45'}"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+          </svg>
+        </button>
+
+        <div class="relative">
             {#if att.isPdf}
               <div class="h-16 px-3 rounded-xl border aos-border aos-elevated flex items-center gap-2 text-xs max-w-[180px]">
                 <span class="rounded px-1.5 py-0.5 text-[10px] font-bold bg-[var(--aos-accent-soft)] text-[var(--aos-accent)]">PDF</span>
@@ -148,6 +188,37 @@
           onchange={(e) => onUploadFiles(e.target.files)}
         />
 
+        <button
+          type="button"
+          disabled={streaming}
+          onclick={onToggleAutoSpeak}
+          aria-pressed={autoSpeak}
+          title="Auto-speak completed replies"
+          class="h-8 rounded-lg border px-2 text-xs font-medium transition-colors flex items-center gap-1 {autoSpeak
+            ? 'border-[var(--aos-signal)] bg-[var(--aos-signal-soft)] text-[var(--aos-signal)]'
+            : 'aos-border aos-elevated text-[var(--aos-muted)]'}"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          </svg>
+          <span class="hidden sm:inline">Speak</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={streaming || !voiceSupported}
+          onclick={onToggleVoiceRecord}
+          aria-pressed={voiceRecording}
+          title={voiceSupported ? 'Voice input (on-device / browser speech)' : 'Voice input not supported in this browser'}
+          class="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors {voiceRecording
+            ? 'border-[var(--aos-danger)] bg-[var(--aos-danger)]/15 text-[var(--aos-danger)]'
+            : 'aos-border hover:bg-[var(--aos-elevated)]'} {voiceSupported ? '' : 'opacity-45'}"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+          </svg>
+        </button>
+
         <div class="relative">
           <button
             type="button"
@@ -214,6 +285,31 @@
         <span class="text-[10px] text-[var(--aos-muted)] aos-tabular">
           NIM quota {nimQuota.rpm_used}/{nimQuota.rpm_limit} rpm
         </span>
+      </div>
+    {/if}
+
+    {#if voiceRecording}
+      <div class="rounded-xl border border-[var(--aos-danger)]/40 bg-[var(--aos-danger)]/10 px-3 py-2 text-xs flex items-center justify-between gap-2">
+        <div class="min-w-0 flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-[var(--aos-danger)] animate-pulse shrink-0"></span>
+          <span class="font-medium shrink-0">Listening ({voiceLang})</span>
+          {#if voiceInterimText}
+            <span class="text-[var(--aos-muted)] truncate italic">{voiceInterimText}</span>
+          {/if}
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <select bind:value={voiceLang} aria-label="Voice language" class="rounded-lg border aos-border aos-surface px-1.5 py-0.5 text-[11px]">
+            <option value="en-IN">en-IN</option>
+            <option value="en-US">en-US</option>
+            <option value="te-IN">te-IN</option>
+          </select>
+          <button type="button" onclick={onCancelVoiceRecord} class="rounded-lg border aos-border px-2 py-0.5 text-[11px]">Cancel</button>
+          <button type="button" onclick={onToggleVoiceRecord} class="rounded-lg bg-[var(--aos-accent)] text-[var(--aos-accent-contrast)] px-2 py-0.5 text-[11px] font-medium">Done</button>
+        </div>
+      </div>
+    {:else if voiceError}
+      <div class="rounded-xl border border-[var(--aos-warn)]/40 bg-[var(--aos-warn-soft)] px-3 py-1.5 text-[11px] text-[var(--aos-warn)]">
+        {voiceError}
       </div>
     {/if}
 

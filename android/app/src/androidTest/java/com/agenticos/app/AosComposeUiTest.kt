@@ -39,7 +39,6 @@ class AosComposeUiTest {
                     toolsEnabled = true,
                     supportsTools = true,
                     pendingImages = emptyList(),
-                    quizAttachmentSummary = null,
                     isUploadingImage = false,
                     isStreaming = false,
                     hapticsEnabled = false,
@@ -48,7 +47,6 @@ class AosComposeUiTest {
                     onToggleTools = { toolsToggled = true },
                     onOpenAttachments = { attachmentsOpened = true },
                     onRemoveImage = {},
-                    onClearQuizAttachment = {},
                     onSend = {},
                     onStop = {},
                 )

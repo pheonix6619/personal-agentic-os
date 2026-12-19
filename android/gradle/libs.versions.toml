@@ -13,6 +13,8 @@ materialIcons = "1.7.8"
 coroutines = "1.10.2"
 serializationJson = "1.9.0"
 okhttp = "4.12.0"
+commonsCompress = "1.27.1"
+sherpaOnnx = "2.0.4"
 room = "2.7.1"
 datastore = "1.1.4"
 coil = "2.7.0"
@@ -44,6 +46,7 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }

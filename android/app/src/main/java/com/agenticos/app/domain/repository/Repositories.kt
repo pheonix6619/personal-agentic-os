@@ -9,8 +9,10 @@ import com.agenticos.app.domain.model.AuthStatus
 import com.agenticos.app.domain.model.ChatMessage
 import com.agenticos.app.domain.model.ComposedPromptLayers
 import com.agenticos.app.domain.model.Conversation
+import com.agenticos.app.domain.model.DeclarativePluginInstall
 import com.agenticos.app.domain.model.DeliverableFile
 import com.agenticos.app.domain.model.LocalPersonalityConfig
+import com.agenticos.app.domain.model.McpDiscoveryResult
 import com.agenticos.app.domain.model.MemoryEntry
 import com.agenticos.app.domain.model.ModelEntry
 import com.agenticos.app.domain.model.ModelProbeOutcome
@@ -20,6 +22,7 @@ import com.agenticos.app.domain.model.ServerHealth
 import com.agenticos.app.domain.model.SseStreamEvent
 import com.agenticos.app.domain.model.UserExtensions
 import com.agenticos.app.domain.model.UserProfile
+import com.agenticos.app.domain.model.VoicePreferences
 import kotlinx.coroutines.flow.Flow
 
 interface AuthRepository {
@@ -108,8 +111,13 @@ interface WorkspaceRepository {
 interface SettingsRepository {
     fun observePreferences(): Flow<AppPreferences>
     suspend fun updatePreferences(transform: (AppPreferences) -> AppPreferences)
+    fun observeVoicePreferences(): Flow<VoicePreferences>
+    suspend fun updateVoicePreferences(transform: (VoicePreferences) -> VoicePreferences)
     suspend fun fetchExtensions(): UserExtensions
     suspend fun saveExtensions(extensions: UserExtensions): UserExtensions
+    suspend fun installPlugin(spec: DeclarativePluginInstall): UserExtensions
+    suspend fun uninstallPlugin(pluginId: String): UserExtensions
+    suspend fun discoverMcpTools(serverId: String): McpDiscoveryResult
     suspend fun exportDiagnosticsSnapshot(): String
     suspend fun checkForAppUpdate(): OtaReleaseInfo
     suspend fun downloadVerifiedUpdateApk(release: OtaReleaseInfo): java.io.File

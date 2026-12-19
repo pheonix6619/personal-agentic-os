@@ -1,5 +1,6 @@
 """User Workspace File Listing and Safe Download Routes."""
 
+import asyncio
 import mimetypes
 import time
 from datetime import datetime, timezone
@@ -17,13 +18,8 @@ router = APIRouter(prefix="/api/workspace", tags=["workspace"])
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
 
 
-@router.get("/files")
-async def list_workspace_files(
-    user: AuthenticatedUser = Depends(get_current_user),
-    settings: Settings = Depends(get_settings),
-) -> dict:
-    """List user-owned workspace files (including script/code outputs and images) within TTL."""
-    root = user_workspace_root(settings, user.user_id)
+def _collect_workspace_files_sync(settings: Settings, user_id: str) -> list[dict]:
+    root = user_workspace_root(settings, user_id)
     now_ts = int(time.time())
     ttl_seconds = max(3600, int(settings.file_ttl_hours) * 3600)
     items: list[dict] = []
@@ -53,7 +49,17 @@ async def list_workspace_files(
             }
         )
     items.sort(key=lambda item: item["modified_at"], reverse=True)
-    return {"files": items[:200], "file_ttl_hours": settings.file_ttl_hours}
+    return items[:200]
+
+
+@router.get("/files")
+async def list_workspace_files(
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """List user-owned workspace files (including script/code outputs and images) within TTL."""
+    items = await asyncio.to_thread(_collect_workspace_files_sync, settings, user.user_id)
+    return {"files": items, "file_ttl_hours": settings.file_ttl_hours}
 
 
 @router.get("/download")

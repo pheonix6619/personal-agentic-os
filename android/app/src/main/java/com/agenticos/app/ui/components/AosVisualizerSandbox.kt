@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -439,6 +438,10 @@ private fun SandboxedHtmlWebView(
                 webView.loadDataWithBaseURL("https://sandbox.local/", wrappedHtml, "text/html", "UTF-8", null)
             }
         },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.destroy()
+        },
     )
 }
 
@@ -646,6 +649,10 @@ private fun SandboxedMermaidWebView(
                 webView.tag = targetTag
                 webView.loadDataWithBaseURL("https://sandbox.local/", wrappedHtml, "text/html", "UTF-8", null)
             }
+        },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.destroy()
         },
     )
 }

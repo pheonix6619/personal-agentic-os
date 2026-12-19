@@ -25,7 +25,7 @@
           <div class="text-[10px] uppercase tracking-wider font-semibold text-[var(--aos-accent)]">
             {tree.intent || 'prompt'}
           </div>
-          <div class="font-medium mt-1 break-words">{tree.root_label || ''}</div>
+          <div class="font-medium mt-1 break-words">{tree.root || tree.root_label || ''}</div>
         </div>
         {#each tree.branches || [] as branch, bIdx (bIdx)}
           <div class="ml-3 pl-3 border-l-2 border-[var(--aos-accent)]/40 rounded-r-xl aos-elevated p-2.5 space-y-1">

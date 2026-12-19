@@ -6,6 +6,7 @@ import {
   parseClientPromptTree,
 } from '../promptTree.js';
 import { buildSandboxedSrcdoc, renderSafeMarkdown } from '../markdown.js';
+import { isWebSttSupported, isWebTtsSupported, speakText } from '../voice.js';
 
 describe('promptTree helpers', () => {
   it('extracts clean hostnames from URLs and handles invalid inputs', () => {
@@ -70,5 +71,16 @@ describe('markdown and sandbox security', () => {
     expect(doc).toContain('https://app.example.com');
     expect(doc).toContain('</script>');
     expect(doc).toContain('cut off before completion');
+  });
+});
+
+describe('web voice capability guards', () => {
+  it('safely detects unsupported Web Speech APIs in jsdom and reports clean fallback', () => {
+    expect(isWebSttSupported()).toBe(false);
+    expect(isWebTtsSupported()).toBe(false);
+    let errMsg = '';
+    const started = speakText('Hello from Agentic OS', { onError: (m) => (errMsg = m) });
+    expect(started).toBe(false);
+    expect(errMsg).toContain('not supported');
   });
 });

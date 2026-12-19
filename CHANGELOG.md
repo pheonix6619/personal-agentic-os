@@ -4,6 +4,28 @@ Versioning rule:
 - Every individual feature increment receives a `+0.0.1` (`x.x.1`) bump.
 - Every bundled milestone release receives a `+0.1.0` (`x.1`) bump.
 
+## [Planned / Next Update — 2.0.1]
+- **UI Simplification (Message Footer):** Remove the redundant `Tree` prompt-tree button and `PromptTreeSheet` / `PromptTreeModal` trigger (`WorkspaceScreen.kt`, `App.svelte`) since users found it unnecessary in practice, alongside replacing deprecated `Icons.Outlined.VolumeUp` / `nativeClipboard` calls with `Icons.AutoMirrored.Outlined.VolumeUp` / platform `Clipboard`.
+- **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (while honoring reduced-motion preferences and mobile battery/FPS budgets).
+
+## [2.0.0] - 2026-12-19 (`versionCode = 18`)
+Major Feature Release: Plugin Ecosystem, On-Device Voice & Full Codebase Audit:
+
+- **Extensible Plugin & MCP Ecosystem (`backend/app/plugins_registry.py`, `backend/app/mcp_client.py`, `backend/app/routes/extensions.py`, `frontend/`, `android/`):**
+  - Added rich built-in & declarative plugin metadata (`author`, `repository`, `license`, `category`, `required_permissions`, `resource_requirements`, `supported_modes`, `execution_scope`, `requires_confirmation`) and SQLite `plugin_execution_logs` telemetry (`Migration v10`).
+  - Implemented real JSON-RPC 2.0 Streamable HTTP/SSE MCP client with SSRF validation (`validate_external_url`), encrypted header auth (`encrypt_api_key` / `decrypt_api_key`), owner-only allowlisted `stdio` transport (`403` for members), 300s `tools/list` cache, `<untrusted_mcp_output>` isolation, and live `/api/extensions/mcp/{id}/discover`.
+  - Added new lightweight built-in tools: `context7_resolve_docs` (free Context7 public API), `tasks_notes_manage` (user tasks/notes + `.ics` export + `/api/extensions/tasks-notes` CRUD), and `workspace_data_inspect` (CSV & read-only SQLite `mode=ro` inspection).
+  - Added permission-aware Android local device plugins (`DevicePluginExecutor`: `android_device_info`, `android_clipboard_share`, `android_app_launcher`, `android_notifications`).
+  - Delivered full Web PWA parity (`ExtensionsModal.svelte`) and upgraded Android Plugin/MCP Hub (`SettingsVoiceAndPluginSections.kt`).
+- **On-Device Voice Intelligence (STT & TTS):**
+  - Android hybrid architecture (`OnDeviceVoiceCoordinator` + `VoiceModelManager` + `sherpa-onnx` v2.0.4 `arm64-v8a`): zero-footprint Android System `SpeechRecognizer` / `TextToSpeech` default paired with optional downloadable offline models stored in `filesDir/voice_models/` outside Room DB (`Silero VAD int8`, `Streaming Zipformer Indian-EN int8`, `Moonshine Tiny EN quantized`, `Whisper Tiny Multilingual int8`, `Piper VITS en_US-lessac int8`), mutual exclusion, and 60s idle release.
+  - Supports Indian English (`en-IN`), US English (`en-US`), Telugu (`te-IN`), and `Auto`, with inline live STT composer strip (`AosComposerDock`), assistant `Speak`/`Stop` footer button, `Auto-speak`, speech speed slider, and offline model Download/Cancel/Update/Delete manager.
+  - Web PWA parity via browser Web Speech API (`frontend/src/lib/voice.js`).
+- **Repository Audit, Bug Fixes & Optimizations:**
+  - Removed unused dependencies (`tenacity`, `nh3`), fixed `defusedxml` parsing in `web_reach.py`, fixed missing `user_id` in `diagnose_model_unavailability`, enforced tool-allowlist check at execution, streamed OTA APK uploads in 1 MB chunks, offloaded blocking workspace `rglob` walks via `asyncio.to_thread`, and fixed `_register_artifact` FK constraint on `chat:` tasks.
+  - Fixed Web PWA `PersonasModal` (`slider_key`), `PromptTreeModal` (`root`), and `App.svelte` starter-card `ReferenceError`, debounced searches (`220ms`), batched streaming updates (`45ms`), and kept entry JS bundle at `206.93 kB` (`< 300 kB`).
+  - Fixed Android `AuthScreen` server URL masking and `ChatRepositoryImpl` relative attachment URL resolution; added `WebView.destroy()` cleanup (`AosMathView`, `AosVisualizerSandbox`), memoized `Theme.kt` palettes and `AosMessageBlocks.kt` inline markdown formatting, removed unreachable quiz attachment code and duplicate `agentMode` state, and added `abiFilters("arm64-v8a")` for APK size optimization.
+
 ## [1.9.1] - 2026-12-18 (`versionCode = 16` backend/web)
 Security Hardening & User-Level NVIDIA NIM Rate-Limiting Update:
 

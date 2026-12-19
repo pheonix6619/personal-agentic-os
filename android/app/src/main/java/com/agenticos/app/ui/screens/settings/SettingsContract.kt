@@ -4,13 +4,20 @@ import com.agenticos.app.BuildConfig
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.AssistantPersonality
+import com.agenticos.app.domain.model.DeclarativePluginInstall
 import com.agenticos.app.domain.model.LocalPersonalityConfig
+import com.agenticos.app.domain.model.McpDiscoveryResult
 import com.agenticos.app.domain.model.McpServerConfig
 import com.agenticos.app.domain.model.OtaReleaseInfo
 import com.agenticos.app.domain.model.PluginConfig
 import com.agenticos.app.domain.model.ResponseStylePreferences
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.model.UserProfile
+import com.agenticos.app.domain.model.VoiceEngineType
+import com.agenticos.app.domain.model.VoiceLanguage
+import com.agenticos.app.domain.model.VoiceModelItem
+import com.agenticos.app.domain.model.VoiceModelKind
+import com.agenticos.app.domain.model.VoicePreferences
 import com.agenticos.app.ui.components.DestructiveConfirmationRequest
 
 data class PersonalityEditorState(
@@ -18,7 +25,6 @@ data class PersonalityEditorState(
     val name: String = "",
     val description: String = "",
     val instructions: String = "",
-    val showPreview: Boolean = false,
 )
 
 data class SettingsUiState(
@@ -58,6 +64,13 @@ data class SettingsUiState(
     val showTutorialDialog: Boolean = false,
     val showAttachMcpDialog: Boolean = false,
     val showAddPluginDialog: Boolean = false,
+    val canUseStdioMcp: Boolean = false,
+    val pluginCategoryFilter: String = "all",
+    val discoveringMcpId: String? = null,
+    val mcpDiscoveryResults: Map<String, McpDiscoveryResult> = emptyMap(),
+    val voicePrefs: VoicePreferences = VoicePreferences(),
+    val voiceModels: List<VoiceModelItem> = emptyList(),
+    val availableSystemVoices: List<String> = emptyList(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -97,11 +110,31 @@ sealed interface SettingsUiEvent {
     data class ToggleMcpServer(val id: String, val enabled: Boolean) : SettingsUiEvent
     data class RequestRemoveMcpServer(val mcp: McpServerConfig) : SettingsUiEvent
     data class ShowAttachMcpDialog(val show: Boolean) : SettingsUiEvent
-    data class AttachMcpServer(val name: String, val url: String, val transport: String) : SettingsUiEvent
+    data class AttachMcpServer(
+        val name: String,
+        val url: String,
+        val transport: String,
+        val readOnly: Boolean = false,
+        val authHeaderName: String = "Authorization",
+        val authToken: String = "",
+    ) : SettingsUiEvent
     data class TogglePlugin(val id: String, val enabled: Boolean) : SettingsUiEvent
+    data class SelectPluginCategory(val category: String) : SettingsUiEvent
     data class ShowAddPluginDialog(val show: Boolean) : SettingsUiEvent
-    data class AddPlugin(val name: String) : SettingsUiEvent
+    data class InstallDeclarativePlugin(val spec: DeclarativePluginInstall) : SettingsUiEvent
+    data class RequestUninstallPlugin(val plugin: PluginConfig) : SettingsUiEvent
+    data class DiscoverMcpTools(val serverId: String) : SettingsUiEvent
     data object SaveExtensions : SettingsUiEvent
+    data class SelectSttEngine(val engine: VoiceEngineType) : SettingsUiEvent
+    data class SelectTtsEngine(val engine: VoiceEngineType) : SettingsUiEvent
+    data class SelectVoiceLanguage(val language: VoiceLanguage) : SettingsUiEvent
+    data class SetSpeechSpeed(val speed: Float) : SettingsUiEvent
+    data class ToggleAutoSpeak(val enabled: Boolean) : SettingsUiEvent
+    data class SelectSystemVoice(val voiceName: String) : SettingsUiEvent
+    data class SelectActiveVoiceModel(val modelId: String, val kind: VoiceModelKind) : SettingsUiEvent
+    data class DownloadVoiceModel(val modelId: String) : SettingsUiEvent
+    data class CancelVoiceModelDownload(val modelId: String) : SettingsUiEvent
+    data class RequestDeleteVoiceModel(val item: VoiceModelItem) : SettingsUiEvent
     data object ExportDiagnostics : SettingsUiEvent
     data object DismissDiagnosticsPreview : SettingsUiEvent
     data object CheckAppUpdate : SettingsUiEvent

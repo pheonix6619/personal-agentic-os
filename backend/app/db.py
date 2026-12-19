@@ -393,6 +393,38 @@ MIGRATIONS: list[tuple[int, str]] = [
             ON messages(conversation_id, branch_group_id, branch_index);
         """,
     ),
+    (
+        10,
+        """
+        CREATE TABLE IF NOT EXISTS user_tasks_notes (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL DEFAULT 'task' CHECK (kind IN ('task', 'note', 'event')),
+            title TEXT NOT NULL,
+            body TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'archived')),
+            due_at TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tasks_notes_user
+            ON user_tasks_notes(user_id, kind, status, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS plugin_execution_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            plugin_id TEXT NOT NULL,
+            tool_name TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('ok', 'error', 'timeout', 'blocked')),
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            error_message TEXT NOT NULL DEFAULT '',
+            executed_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_plugin_logs_user
+            ON plugin_execution_logs(user_id, plugin_id, executed_at DESC);
+        """,
+    ),
 ]
 
 
