@@ -12,7 +12,9 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -97,6 +99,70 @@ class BackendApiClient @Inject constructor(
                 bytes to resp.header("Content-Type")
             }
         }
+
+    suspend fun downloadFileStreaming(
+        relativeOrFullUrl: String,
+        destFile: File,
+        expectedSha256: String? = null,
+        onProgress: suspend (progress: Float, downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
+    ): File = withContext(Dispatchers.IO) {
+        val url = if (relativeOrFullUrl.startsWith("http")) relativeOrFullUrl else "${baseUrl()}$relativeOrFullUrl"
+        val req = Request.Builder().url(url).get().build()
+        destFile.parentFile?.mkdirs()
+        val partFile = File(destFile.parentFile, "${destFile.name}.part")
+        try {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw ApiHttpException(resp.code, parseError(resp.body?.string().orEmpty(), resp.code))
+                }
+                val body = resp.body ?: throw IOException("Empty download response body")
+                val totalBytes = body.contentLength()
+                val digest = MessageDigest.getInstance("SHA-256")
+                var bytesReadTotal = 0L
+                var lastReportMs = 0L
+                val buffer = ByteArray(16 * 1024)
+                partFile.outputStream().use { out ->
+                    body.byteStream().use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            bytesReadTotal += read
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastReportMs >= 80L) {
+                                lastReportMs = now
+                                val fraction = if (totalBytes > 0L) {
+                                    (bytesReadTotal.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                                onProgress(fraction, bytesReadTotal, totalBytes)
+                            }
+                        }
+                    }
+                }
+                require(bytesReadTotal > 0L) { "Downloaded APK is empty" }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val expected = expectedSha256?.trim().orEmpty()
+                if (expected.isNotEmpty()) {
+                    require(actualSha.equals(expected, ignoreCase = true)) {
+                        "APK SHA-256 verification failed"
+                    }
+                }
+                onProgress(1f, bytesReadTotal, if (totalBytes > 0L) totalBytes else bytesReadTotal)
+            }
+            if (destFile.exists()) destFile.delete()
+            if (!partFile.renameTo(destFile)) {
+                partFile.copyTo(destFile, overwrite = true)
+                partFile.delete()
+            }
+            destFile
+        } catch (err: Exception) {
+            partFile.delete()
+            throw err
+        }
+    }
 
     private suspend fun <T> execute(
         method: String,

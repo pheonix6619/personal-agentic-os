@@ -354,6 +354,11 @@ function renderProtectedMarkdown(text) {
     return `\u0000AOSCODE_${idx}\u0000`;
   });
 
+  // 1a. Strip TTS prosody cues (`[pause 400ms]`, `[slow]...[/slow]`, `[stress]...[/stress]`) from visual chat text.
+  safe = safe
+    .replace(/\[pause(?:\s+\d+(?:\.\d+)?(?:ms|s)?)?\s*]/gi, ' ')
+    .replace(/\[(slow|fast|low|high|stress)\]([\s\S]*?)\[\/\1\]/gi, '$2');
+
   // 1b. Convert any LaTeX \begin{tabular}...\end{tabular} into clean GFM tables.
   safe = safe.replace(
     /(?:\$\$|\\\[)?\s*\\begin\{tabular\}\{([^}]*)\}([\s\S]*?)\\end\{tabular\}\s*(?:\$\$|\\\])?/g,

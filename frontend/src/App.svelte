@@ -1406,6 +1406,9 @@
       abortController.abort();
       abortController = null;
     }
+    if (activeConversationId) {
+      apiFetch(`/api/conversations/${activeConversationId}/cancel`, { method: 'POST' }).catch(() => {});
+    }
   }
 
   function flushBufferedTokens() {

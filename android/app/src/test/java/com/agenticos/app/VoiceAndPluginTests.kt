@@ -48,13 +48,23 @@ class VoiceAndPluginTests {
         assertEquals(17, ultronProfile.kokoroSpeakerId)
 
         val chunks = SpeechScriptParser.parse(
-            "Well... [slow]elementary pocket math.[/slow] [pause 500ms] *Listen carefully.*\n\nNew paragraph!",
+            "Well... [slow]elementary pocket math.[/slow] [pause 500ms] [stress]Listen[/stress] [pause] *carefully.*\n\nNew paragraph!",
             ultronProfile,
         )
-        assertTrue(chunks.size >= 3)
+        assertTrue(chunks.size >= 4)
         assertTrue(chunks[0].pauseAfterMs >= 300L)
         assertTrue(chunks.any { it.rateMultiplier < 0.85f && it.text.contains("elementary") })
         assertTrue(chunks.any { it.pauseAfterMs >= 500L })
+        assertTrue(chunks.any { it.pitchMultiplier > 1.0f && it.text.contains("Listen") })
+
+        val display = SpeechScriptParser.stripMarkupForDisplay(
+            "Wait [pause 400ms] [slow]one second[/slow] and [stress]focus[/stress]."
+        )
+        assertFalse(display.contains("[pause"))
+        assertFalse(display.contains("[slow]"))
+        assertFalse(display.contains("[stress]"))
+        assertTrue(display.contains("one second"))
+        assertTrue(display.contains("focus"))
 
         val prefs = VoicePreferences()
         assertTrue(prefs.preferOfflineSystemStt)

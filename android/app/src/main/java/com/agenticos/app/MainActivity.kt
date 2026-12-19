@@ -1,17 +1,21 @@
 package com.agenticos.app
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.agenticos.app.data.notify.AppNotificationCoordinator
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.LocalPersonalityConfig
@@ -51,8 +56,13 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var personalityManagerUseCase: PersonalityManagerUseCase
 
+    @Inject
+    lateinit var notificationCoordinator: AppNotificationCoordinator
+
     private var sharedTextState by mutableStateOf<String?>(null)
     private var sharedImagesState by mutableStateOf<List<Uri>>(emptyList())
+    private var targetConversationIdState by mutableStateOf<String?>(null)
+    private var openOtaRequestedState by mutableStateOf(false)
 
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,11 +86,32 @@ class MainActivity : ComponentActivity() {
             )
             val appUpdateViewModel: AppUpdateViewModel = hiltViewModel()
             val updateState by appUpdateViewModel.state.collectAsStateWithLifecycle()
+            val notifPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { }
+            LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !notificationCoordinator.hasNotificationPermission() &&
+                    !prefsUseCase.hasAskedNotificationPermission()
+                ) {
+                    prefsUseCase.markNotificationPermissionAsked()
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            LaunchedEffect(openOtaRequestedState) {
+                if (openOtaRequestedState) {
+                    openOtaRequestedState = false
+                    appUpdateViewModel.openOtaFromNotification()
+                }
+            }
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        appUpdateViewModel.checkForUpdatesOnOpen(force = false)
+                    when (event) {
+                        Lifecycle.Event.ON_START -> notificationCoordinator.setAppInForeground(true)
+                        Lifecycle.Event.ON_STOP -> notificationCoordinator.setAppInForeground(false)
+                        Lifecycle.Event.ON_RESUME -> appUpdateViewModel.checkForUpdatesOnOpen(force = false)
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -110,6 +141,8 @@ class MainActivity : ComponentActivity() {
                         initialStartDestination = initialRoute,
                         sharedText = sharedTextState,
                         sharedImages = sharedImagesState,
+                        targetConversationId = targetConversationIdState,
+                        onConsumeTargetConversation = { targetConversationIdState = null },
                         onConsumeShares = {
                             sharedTextState = null
                             sharedImagesState = emptyList()
@@ -134,6 +167,12 @@ class MainActivity : ComponentActivity() {
 
     private fun extractSharePayload(intent: Intent?) {
         if (intent == null) return
+        intent.getStringExtra(AppNotificationCoordinator.EXTRA_CONVERSATION_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { targetConversationIdState = it }
+        if (intent.getBooleanExtra(AppNotificationCoordinator.EXTRA_OPEN_OTA, false)) {
+            openOtaRequestedState = true
+        }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let {

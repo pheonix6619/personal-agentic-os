@@ -17,11 +17,24 @@ data class TtsSpeechChunk(
 object SpeechScriptParser {
 
     private val CODE_BLOCK_RE = Regex("```[\\s\\S]*?```")
-    private val EXPLICIT_PAUSE_RE = Regex("\\[pause\\s+(\\d+(?:\\.\\d+)?)(ms|s)?\\s*]", RegexOption.IGNORE_CASE)
+    private val EXPLICIT_PAUSE_RE = Regex("\\[pause(?:\\s+(\\d+(?:\\.\\d+)?)(ms|s)?)?\\s*]", RegexOption.IGNORE_CASE)
     private val TAGGED_SPAN_RE = Regex(
-        "\\[(slow|fast|low|high)](.*?)\\[/\\1]",
+        "\\[(slow|fast|low|high|stress)](.*?)\\[/\\1]",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
     )
+
+    /**
+     * Removes TTS prosody cues (`[pause ...]`, `[slow]...[/slow]`, `[stress]...[/stress]`, etc.)
+     * for clean visual rendering in chat bubbles while preserving inner text and `*emphasis*`.
+     */
+    fun stripMarkupForDisplay(rawText: String): String {
+        if (rawText.isBlank()) return rawText
+        return rawText
+            .replace(EXPLICIT_PAUSE_RE, " ")
+            .replace(TAGGED_SPAN_RE) { it.groupValues[2] }
+            .replace(Regex("[ \\t]{2,}"), " ")
+            .trim()
+    }
 
     fun parse(rawText: String, profile: PersonaVoiceProfile = PersonaVoiceProfile()): List<TtsSpeechChunk> {
         if (rawText.isBlank()) return emptyList()
@@ -69,6 +82,7 @@ object SpeechScriptParser {
                         "fast" -> 1.16f to 1.03f
                         "low" -> 0.90f to 0.82f
                         "high" -> 1.04f to 1.14f
+                        "stress" -> 0.90f to 1.07f
                         else -> 1.0f to 1.0f
                     }
                     appendPunctuationSegments(inner, rateMul, pitchMul, pauseScale, output)
@@ -97,8 +111,9 @@ object SpeechScriptParser {
         val parts = mutableListOf<Pair<String, Long>>()
         var cursor = 0
         for (m in EXPLICIT_PAUSE_RE.findAll(input)) {
-            val num = m.groupValues[1].toDoubleOrNull() ?: 300.0
-            val unit = m.groupValues[2].lowercase()
+            val numStr = m.groupValues.getOrNull(1).orEmpty()
+            val num = numStr.toDoubleOrNull() ?: 350.0
+            val unit = m.groupValues.getOrNull(2).orEmpty().lowercase()
             val ms = if (unit == "s") (num * 1000.0).roundToLong() else num.roundToLong()
             parts += input.substring(cursor, m.range.first) to ms.coerceIn(60L, 2500L)
             cursor = m.range.last + 1

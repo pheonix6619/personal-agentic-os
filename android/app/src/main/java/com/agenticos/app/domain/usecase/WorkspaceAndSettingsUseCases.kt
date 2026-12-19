@@ -100,6 +100,16 @@ class PreferencesAndExtensionsUseCase @Inject constructor(
     suspend fun checkForAppUpdate(): OtaReleaseInfo =
         settingsRepository.checkForAppUpdate()
 
-    suspend fun downloadVerifiedUpdateApk(release: OtaReleaseInfo): File =
-        settingsRepository.downloadVerifiedUpdateApk(release)
+    suspend fun downloadVerifiedUpdateApk(
+        release: OtaReleaseInfo,
+        onProgress: suspend (progress: Float, downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
+    ): File =
+        settingsRepository.downloadVerifiedUpdateApk(release, onProgress)
+
+    suspend fun hasAskedNotificationPermission(): Boolean =
+        settingsRepository.hasAskedNotificationPermission()
+
+    suspend fun markNotificationPermissionAsked() {
+        settingsRepository.markNotificationPermissionAsked()
+    }
 }

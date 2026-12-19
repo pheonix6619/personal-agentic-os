@@ -82,6 +82,7 @@ import com.agenticos.app.domain.model.DevicePluginId
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.model.VoiceModelInstallState
 import com.agenticos.app.ui.components.AosDestructiveConfirmDialog
+import com.agenticos.app.ui.components.AosDownloadProgress
 import com.agenticos.app.ui.components.ApkInstallerHelper
 import com.agenticos.app.ui.components.OnboardingTutorialDialog
 import com.agenticos.app.ui.theme.LocalAtelierColors
@@ -510,6 +511,15 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    if (state.isDownloadingUpdate && rel != null) {
+                        AosDownloadProgress(
+                            label = "Downloading v${rel.versionName}…",
+                            progress = state.otaDownloadProgress,
+                            downloadedBytes = state.otaDownloadedBytes,
+                            totalBytes = state.otaTotalBytes,
+                            reducedMotion = state.preferences.reducedMotionOverride,
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -587,6 +597,23 @@ fun SettingsScreen(
                         ) {
                             Text("Device Info", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onEvent(
+                                SettingsUiEvent.RunDeviceToolAction(
+                                    DevicePluginActionRequest(
+                                        pluginId = DevicePluginId.APP_LAUNCHER,
+                                        title = "Notification settings",
+                                        target = "settings:notifications",
+                                    )
+                                )
+                            )
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Notifications & Background Alerts")
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

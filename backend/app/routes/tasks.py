@@ -16,11 +16,13 @@ from ..config import Settings, get_settings
 from ..db import get_db
 from ..gateway import (
     UserNimQuotaExceeded,
+    cancel_and_wait_turn,
+    clear_active_turn,
     quota_exceeded_response,
+    register_active_turn,
     release_user_nim_turn,
     reserve_user_nim_turn,
     stream_with_background_completion,
-    trigger_turn_cancel,
 )
 from ..mcp_client import collect_user_mcp_tools
 from ..policy import TIER_CONFIRM, resolve_approval_request
@@ -116,7 +118,9 @@ async def cancel_agent_task(
             row = await cur.fetchone()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-    cancelled = trigger_turn_cancel(user.user_id, task_id) or trigger_turn_cancel(user.user_id, row["conversation_id"])
+    cancelled = await cancel_and_wait_turn(user.user_id, task_id)
+    if not cancelled:
+        cancelled = await cancel_and_wait_turn(user.user_id, row["conversation_id"])
     return {"ok": True, "cancelled": cancelled}
 
 
@@ -134,59 +138,73 @@ async def start_task_stream(
     except UserNimQuotaExceeded as exc:
         return quota_exceeded_response(exc)
 
-    async with get_db(settings.db_path) as conn:
-        async with conn.execute(
-            "SELECT * FROM conversations WHERE id = ? AND user_id = ?",
-            (body.conversation_id, user.user_id),
-        ) as cur:
-            conv = await cur.fetchone()
-        if not conv:
+    pre_cancel_event = asyncio.Event()
+    current_task = asyncio.current_task()
+    if current_task is not None:
+        register_active_turn(user.user_id, [body.conversation_id], pre_cancel_event, current_task)
+    handoff_to_stream = False
+    try:
+        async with get_db(settings.db_path) as conn:
+            async with conn.execute(
+                "SELECT * FROM conversations WHERE id = ? AND user_id = ?",
+                (body.conversation_id, user.user_id),
+            ) as cur:
+                conv = await cur.fetchone()
+            if not conv:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+            task_id = str(uuid.uuid4())
+            user_msg_id = str(uuid.uuid4())
+            now_iso = utc_now_iso()
+            pinned = body.selected_model if (body.selected_model and body.selected_model != "auto") else None
+
+            await conn.execute(
+                """
+                INSERT INTO messages (id, conversation_id, role, content_text, status, created_at, updated_at)
+                VALUES (?, ?, 'user', ?, 'completed', ?, ?)
+                """,
+                (user_msg_id, body.conversation_id, body.goal.strip(), now_iso, now_iso),
+            )
+            new_title = conv["title"]
+            if conv["title"] == "New Conversation":
+                new_title = body.goal.strip().splitlines()[0][:64]
+            await conn.execute(
+                "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                (new_title, now_iso, body.conversation_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO tasks (
+                    id, conversation_id, user_id, goal_text, pinned_model_id, status,
+                    step_count, max_steps, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'running', 0, ?, ?, ?)
+                """,
+                (task_id, body.conversation_id, user.user_id, body.goal.strip(), pinned, body.max_steps, now_iso, now_iso),
+            )
+            await conn.commit()
+
+        if pre_cancel_event.is_set():
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Task cancelled by user")
+
+        resp = await _stream_agent_generator(
+            settings,
+            request,
+            task_id,
+            user.user_id,
+            body.conversation_id,
+            persona_id=body.persona_id,
+            personality_name=body.personality_name,
+            personality_instructions=body.personality_instructions,
+            custom_instructions=body.custom_instructions,
+            enable_tools=body.enable_tools,
+            enable_thinking=body.enable_thinking,
+        )
+        handoff_to_stream = True
+        return resp
+    finally:
+        if not handoff_to_stream:
+            clear_active_turn(user.user_id, [body.conversation_id], pre_cancel_event)
             release_user_nim_turn(user.user_id)
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
-
-        task_id = str(uuid.uuid4())
-        user_msg_id = str(uuid.uuid4())
-        now_iso = utc_now_iso()
-        pinned = body.selected_model if (body.selected_model and body.selected_model != "auto") else None
-
-        await conn.execute(
-            """
-            INSERT INTO messages (id, conversation_id, role, content_text, status, created_at, updated_at)
-            VALUES (?, ?, 'user', ?, 'completed', ?, ?)
-            """,
-            (user_msg_id, body.conversation_id, body.goal.strip(), now_iso, now_iso),
-        )
-        new_title = conv["title"]
-        if conv["title"] == "New Conversation":
-            new_title = body.goal.strip().splitlines()[0][:64]
-        await conn.execute(
-            "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
-            (new_title, now_iso, body.conversation_id),
-        )
-        await conn.execute(
-            """
-            INSERT INTO tasks (
-                id, conversation_id, user_id, goal_text, pinned_model_id, status,
-                step_count, max_steps, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'running', 0, ?, ?, ?)
-            """,
-            (task_id, body.conversation_id, user.user_id, body.goal.strip(), pinned, body.max_steps, now_iso, now_iso),
-        )
-        await conn.commit()
-
-    return await _stream_agent_generator(
-        settings,
-        request,
-        task_id,
-        user.user_id,
-        body.conversation_id,
-        persona_id=body.persona_id,
-        personality_name=body.personality_name,
-        personality_instructions=body.personality_instructions,
-        custom_instructions=body.custom_instructions,
-        enable_tools=body.enable_tools,
-        enable_thinking=body.enable_thinking,
-    )
 
 
 @router.post("/api/tasks/{task_id}/approve")

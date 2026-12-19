@@ -249,13 +249,24 @@ class SettingsRepositoryImpl @Inject constructor(
         )
     }
 
-    override suspend fun downloadVerifiedUpdateApk(release: OtaReleaseInfo): java.io.File {
-        val (bytes, _) = api.downloadBytes(release.downloadUrl)
-        return deviceFileSaver.writeVerifiedOtaApk(
-            versionName = release.versionName,
+    override suspend fun downloadVerifiedUpdateApk(
+        release: OtaReleaseInfo,
+        onProgress: suspend (progress: Float, downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): java.io.File {
+        val dest = deviceFileSaver.otaUpdateDestination(release.versionName)
+        return api.downloadFileStreaming(
+            relativeOrFullUrl = release.downloadUrl,
+            destFile = dest,
             expectedSha256 = release.sha256,
-            bytes = bytes,
+            onProgress = onProgress,
         )
+    }
+
+    override suspend fun hasAskedNotificationPermission(): Boolean =
+        preferencesStore.hasAskedNotificationPermission()
+
+    override suspend fun markNotificationPermissionAsked() {
+        preferencesStore.markNotificationPermissionAsked()
     }
 
     private fun ExtensionsDto.toDomain() = UserExtensions(

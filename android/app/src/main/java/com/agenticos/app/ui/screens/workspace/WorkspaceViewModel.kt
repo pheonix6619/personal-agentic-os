@@ -19,6 +19,7 @@ import com.agenticos.app.domain.model.SseStreamEvent
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.model.TtsPlaybackState
 import com.agenticos.app.domain.usecase.BackgroundTurnUseCase
+import com.agenticos.app.data.notify.AppNotificationCoordinator
 import com.agenticos.app.domain.usecase.ConversationCatalogUseCase
 import com.agenticos.app.domain.usecase.DevicePluginUseCase
 import com.agenticos.app.domain.usecase.FilesVaultUseCase
@@ -64,6 +65,7 @@ class WorkspaceViewModel @Inject constructor(
     private val voiceAssistant: VoiceAssistantUseCase,
     private val devicePlugin: DevicePluginUseCase,
     private val backgroundTurn: BackgroundTurnUseCase,
+    private val notificationCoordinator: AppNotificationCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(WorkspaceUiState())
@@ -73,6 +75,7 @@ class WorkspaceViewModel @Inject constructor(
     val effects = _effects.receiveAsFlow()
 
     private var streamJob: Job? = null
+    private var activeCancelJob: Job? = null
     private var messageObserverJob: Job? = null
     private var periodicPingJob: Job? = null
     private var initialPrefsLoaded = false
@@ -651,6 +654,7 @@ class WorkspaceViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
+            activeCancelJob?.join()
             try {
                 val conv = _state.value.activeConversation ?: run {
                     val created = conversationCatalog.create(selectedModel = capturedModel)
@@ -779,6 +783,7 @@ class WorkspaceViewModel @Inject constructor(
         }
 
         viewModelScope.launch {
+            activeCancelJob?.join()
             val promptLayers = PromptComposer.buildRequestLayers(personalityManager.currentConfig())
             val isServerId = !targetMsg.id.startsWith("local-")
             val flow = if (capturedMode == "agent" && !isServerId) {
@@ -828,7 +833,10 @@ class WorkspaceViewModel @Inject constructor(
             approvalToken = approval.approvalToken,
             approve = approve,
         )
-        collectSseTurn(requestId, "agent", convId, targetAsstId, flow, null)
+        viewModelScope.launch {
+            activeCancelJob?.join()
+            collectSseTurn(requestId, "agent", convId, targetAsstId, flow, null)
+        }
     }
 
     private fun collectSseTurn(
@@ -1031,6 +1039,25 @@ class WorkspaceViewModel @Inject constructor(
                             val completedText = _state.value.messages.firstOrNull { it.id == targetAssistantId }?.contentText.orEmpty()
                             val voicePrefs = _state.value.voicePrefs
                             val activePersonaId = _state.value.personalityConfig.activePersonalityId
+                            val personaDisplayName = _state.value.personalityConfig.personalities
+                                .firstOrNull { it.id == activePersonaId }
+                                ?.name
+                                ?.substringBefore(" (")
+                                ?: "Buddy"
+                            if (!notificationCoordinator.isAppInForeground.value ||
+                                _state.value.activeConversation?.id != conversationId
+                            ) {
+                                val titleLabel = if (capturedMode == "agent") {
+                                    "$personaDisplayName · Research ready"
+                                } else {
+                                    "$personaDisplayName · Response ready"
+                                }
+                                notificationCoordinator.notifyResponseReady(
+                                    conversationId = conversationId,
+                                    title = titleLabel,
+                                    preview = completedText,
+                                )
+                            }
                             if (voicePrefs.autoSpeakReplies && completedText.isNotBlank()) {
                                 voiceAssistant.speak(targetAssistantId, completedText, voicePrefs, activePersonaId)
                             }
@@ -1120,7 +1147,11 @@ class WorkspaceViewModel @Inject constructor(
         streamJob?.cancel()
         streamJob = null
         if (!convId.isNullOrBlank()) {
-            viewModelScope.launch { streamTurn.cancelTurn(convId) }
+            val previousCancel = activeCancelJob
+            activeCancelJob = viewModelScope.launch {
+                previousCancel?.cancel()
+                runCatching { streamTurn.cancelTurn(convId) }
+            }
         }
         _state.update { st ->
             val lastAsst = st.messages.lastOrNull { it.role == "assistant" }?.id

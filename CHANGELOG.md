@@ -7,6 +7,26 @@ Versioning rule:
 ## [Planned / Next Update — 2.1.0]
 - **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (postponed from `2.0.4`).
 
+## [2.0.7] - 2026-12-19 (`versionCode = 22` · +2 increments)
+1. **Stop / Concurrency Race Fix (`gateway.py`, `conversations.py`, `tasks.py`, `WorkspaceViewModel`, `App.svelte`):**
+   - Replaced fire-and-forget cancellation with `cancel_and_wait_turn`, ensuring `POST /cancel` awaits producer cleanup and releases per-user active turn slots (`release_user_nim_turn`) before returning.
+   - Registered pre-stream cancel handles before `assemble_context`/DB setup so stopping during `Preparing response…` aborts cleanly without leaking concurrency locks, and awaited `activeCancelJob?.join()` before launching new turns on Android (plus wired `/cancel` in Web PWA `stopStreaming`).
+2. **Unified Status UI & Material 3 `1.5.0` Expressive Animations (`AosAgentTelemetry`, `WorkspaceScreen`):**
+   - Collapsed the 3 redundant preparing/processing banners into a single unified status row, hid the expand chevron/drawer until real thinking, memory chips, or tool steps arrive, and clipped `AnimatedContent` transitions so labels never overlap mid-stream.
+   - Upgraded live status indicators to Material 3 `1.5.0` Expressive `LoadingIndicator` (morphing M3 shapes) and `LinearWavyProgressIndicator` (with `reducedMotion` fallbacks).
+
+## [2.0.6] - 2026-12-19 (`versionCode = 21` · +3 increments)
+1. **Background Response/Research & OTA Notifications (`AppNotificationCoordinator`, `MainActivity`, `WorkspaceViewModel`):**
+   - Requests Android 13+ `POST_NOTIFICATIONS` permission on startup (plus Settings shortcut) and tracks app foreground/background state.
+   - Pushes high-priority local notifications when a backgrounded chat reply or agent research request finishes, opening directly into that conversation when tapped.
+   - Pushes OTA update available, live streaming download progress, and install-ready notifications when new releases arrive or download.
+2. **Material 3 Expressive Download Progress (`AosDownloadProgress`, `BackendApiClient`, `AppUpdateDialog`, `SettingsScreen`):**
+   - Replaced whole-APK memory buffering with chunked `downloadFileStreaming` + incremental SHA-256 verification and real-time byte telemetry.
+   - Added Material 3 `LinearWavyProgressIndicator` (`AosDownloadProgress`, with `reducedMotion` fallback) across OTA upgrade dialogs, Settings OTA card, and offline voice model downloads.
+3. **TTS Prosody Prompt Guidance & Clean Display (`SpeechScriptParser`, `AosMessageBlocks`, `markdown.js`, `conversations.py`, `agent.py`):**
+   - Added lightweight speech-cadence guidance to backend chat/agent system prompts (natural `...` pauses, `*stress*`, `[pause ...]`, `[slow]`, `[fast]`, `[low]`, `[high]`, `[stress]` outside code blocks) and extended `SpeechScriptParser` to render `[stress]` and bare `[pause]`.
+   - Stripped raw prosody bracket tags from visual Markdown bubbles on Android and Web PWA while keeping raw tags intact for spoken TTS playback.
+
 ## [2.0.5] - 2026-12-19 (`versionCode = 20` · +1 increment)
 1. **Live Word-by-Word Auto-Sentence STT Restoration (`OnDeviceVoiceCoordinator`, `VoiceModels`, `PreferencesStore`):**
    - Restored `v2.0.0`'s live word-by-word System On-Device STT (`createOnDeviceSpeechRecognizer` + `EXTRA_PREFER_OFFLINE` default `true`, removing `EXTRA_CALLING_PACKAGE` that triggered `ERROR_CLIENT (code 5)` on Xiaomi/Android 17) so sentences auto-complete cleanly without manual Done clicks.

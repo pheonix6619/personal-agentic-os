@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import com.agenticos.app.data.voice.SpeechScriptParser
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -613,7 +614,8 @@ private fun PendingArtifactPlaceholder(label: String) {
 private fun formatInlineText(rawText: String): AnnotatedString {
     val codeBg = LocalAtelierColors.current.codeWell
     return remember(rawText, codeBg) {
-        val text = MathTextFormatter.formatInlineLatex(rawText)
+        val displayReady = SpeechScriptParser.stripMarkupForDisplay(rawText)
+        val text = MathTextFormatter.formatInlineLatex(displayReady)
         buildInlineAnnotatedString(text, codeBg)
     }
 }

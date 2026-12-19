@@ -66,6 +66,7 @@ class PreferencesStore @Inject constructor(
         val voiceSttModelId = stringPreferencesKey("voice_stt_model_id_v2")
         val voiceTtsModelId = stringPreferencesKey("voice_tts_model_id_v2")
         val voicePersonaProfilesJson = stringPreferencesKey("voice_persona_profiles_v2")
+        val notificationPromptShown = booleanPreferencesKey("notif_prompt_shown_v1")
     }
 
     val defaultServerUrl = BuildConfig.DEFAULT_SERVER_URL
@@ -187,6 +188,13 @@ class PreferencesStore @Inject constructor(
 
     suspend fun isRememberCredentialsEnabled(): Boolean =
         context.aosDataStore.data.first()[Keys.rememberCredentials] ?: true
+
+    suspend fun hasAskedNotificationPermission(): Boolean =
+        context.aosDataStore.data.first()[Keys.notificationPromptShown] ?: false
+
+    suspend fun markNotificationPermissionAsked() {
+        context.aosDataStore.edit { it[Keys.notificationPromptShown] = true }
+    }
 
     suspend fun saveCachedUserProfile(user: UserProfile) {
         if (user.id.isBlank() || user.username.isBlank()) return

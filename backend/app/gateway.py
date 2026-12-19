@@ -87,6 +87,46 @@ def trigger_turn_cancel(user_id: str, scope_id: str) -> bool:
     return True
 
 
+async def cancel_and_wait_turn(
+    user_id: str,
+    scope_id: str | None = None,
+    timeout_s: float = 4.0,
+) -> bool:
+    """Cancel an active turn (or pre-stream setup) and await cleanup before returning."""
+    matched: list[tuple[asyncio.Event, asyncio.Task[Any]]] = []
+    if scope_id:
+        entry = _active_turn_handles.get((user_id, scope_id))
+        if entry is not None:
+            matched.append(entry)
+    if not matched:
+        # Fall back to any active handle owned by the same user so Stop never leaves orphaned concurrency locks.
+        for (uid, _), entry in list(_active_turn_handles.items()):
+            if uid == user_id:
+                matched.append(entry)
+    if not matched:
+        return False
+
+    seen_tasks: set[int] = set()
+    tasks_to_await: list[asyncio.Task[Any]] = []
+    for cancel_event, task in matched:
+        cancel_event.set()
+        if not task.done():
+            task.cancel()
+        if id(task) not in seen_tasks:
+            seen_tasks.add(id(task))
+            tasks_to_await.append(task)
+
+    if tasks_to_await:
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*tasks_to_await, return_exceptions=True),
+                timeout=max(0.2, timeout_s),
+            )
+        except asyncio.TimeoutError:
+            pass
+    return True
+
+
 def stream_with_background_completion(
     request: Request,
     *,

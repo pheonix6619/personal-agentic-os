@@ -2370,7 +2370,14 @@ async def test_v2_plugin_registry_mcp_security_and_new_tools(tmp_path: Path) -> 
 async def test_background_turn_survives_disconnect_and_explicit_cancel(tmp_path: Path) -> None:
     import asyncio
     from types import SimpleNamespace
-    from app.gateway import reset_user_nim_quotas, stream_with_background_completion, trigger_turn_cancel
+    from app.gateway import (
+        cancel_and_wait_turn,
+        release_user_nim_turn,
+        reserve_user_nim_turn,
+        reset_user_nim_quotas,
+        stream_with_background_completion,
+        trigger_turn_cancel,
+    )
 
     reset_user_nim_quotas()
     persisted_flag = False
@@ -2438,6 +2445,23 @@ async def test_background_turn_survives_disconnect_and_explicit_cancel(tmp_path:
     await asyncio.sleep(0.05)
     assert cancelled_seen is True
     assert cleaned_count == 2
+
+    # 3. cancel_and_wait_turn must release per-user concurrency lock before returning
+    test_settings = make_test_settings(tmp_path, nvidia_key="nvapi-mock")
+    reserve_user_nim_turn("u1", test_settings, force_in_test=True)
+    resp3 = stream_with_background_completion(
+        FakeReq(disconnected=False),
+        user_id="u1",
+        cancel_keys=["conv-wait"],
+        upstream_factory=blocking_upstream,
+        heartbeat_s=1.0,
+        on_cleanup=lambda: release_user_nim_turn("u1"),
+    )
+    it3 = resp3.body_iterator.__aiter__()
+    await it3.__anext__()
+    assert await cancel_and_wait_turn("u1", "conv-wait") is True
+    reserve_user_nim_turn("u1", test_settings, check_cooldown=False, force_in_test=True)
+    release_user_nim_turn("u1")
 
 
 

@@ -430,7 +430,11 @@ async def run_agent_task(
         core_prompt = AGENT_SYSTEM_PROMPT
         if not user_ext.get("quiz_enabled", True):
             core_prompt = core_prompt.replace("8. Interactive quizzes:", "8. Interactive quizzes (disabled by user):")
-        layers = [f"# Core Application Instructions\n{core_prompt}"]
+        layers = [
+            f"# Core Application Instructions\n{core_prompt}\n"
+            "Voice & TTS Cadence Support: Keep spoken summaries and persona phrasing crisp using natural pauses (...), "
+            "*emphasis*, and optional prosody cues ([pause 350ms], [slow]...[/slow], [low]...[/low], [high]...[/high], [stress]...[/stress]) outside code, URLs, and JSON."
+        ]
         from .personas import compile_persona_prompt, get_user_persona
 
         resolved_persona = await get_user_persona(settings, user_id, persona_id) if persona_id else None

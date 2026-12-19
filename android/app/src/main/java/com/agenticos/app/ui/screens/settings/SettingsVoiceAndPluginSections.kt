@@ -413,9 +413,9 @@ fun SettingsVoiceContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (item.installState == VoiceModelInstallState.DOWNLOADING) {
-                    LinearProgressIndicator(
-                        progress = { item.progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
+                    com.agenticos.app.ui.components.AosDownloadProgress(
+                        label = "Downloading ${spec.name}…",
+                        progress = item.progress.coerceIn(0f, 1f),
                     )
                 }
                 if (!item.errorMessage.isNullOrBlank()) {

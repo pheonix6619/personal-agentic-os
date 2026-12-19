@@ -19,7 +19,10 @@ from ..db import get_db
 from ..doc_digest import distill_image_to_markdown, find_existing_digest_for_attachment
 from ..gateway import (
     UserNimQuotaExceeded,
+    cancel_and_wait_turn,
+    clear_active_turn,
     quota_exceeded_response,
+    register_active_turn,
     release_user_nim_turn,
     reserve_user_nim_turn,
     stream_nim_chat,
@@ -438,7 +441,7 @@ async def cancel_conversation_turn(
             row = await cur.fetchone()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
-    cancelled = trigger_turn_cancel(user.user_id, conv_id)
+    cancelled = await cancel_and_wait_turn(user.user_id, conv_id)
     return {"ok": True, "cancelled": cancelled}
 
 
@@ -466,6 +469,11 @@ async def stream_message(
     except UserNimQuotaExceeded as exc:
         return quota_exceeded_response(exc)
 
+    pre_cancel_event = asyncio.Event()
+    current_task = asyncio.current_task()
+    if current_task is not None:
+        register_active_turn(user.user_id, [conv_id], pre_cancel_event, current_task)
+
     req_started_at = time.monotonic()
 
     async with get_db(settings.db_path) as conn:
@@ -475,6 +483,7 @@ async def stream_message(
         ) as cur:
             conv = await cur.fetchone()
         if not conv:
+            clear_active_turn(user.user_id, [conv_id], pre_cancel_event)
             release_user_nim_turn(user.user_id)
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
@@ -485,6 +494,7 @@ async def stream_message(
                 (att_id, user.user_id),
             ) as cur:
                 if not await cur.fetchone():
+                    clear_active_turn(user.user_id, [conv_id], pre_cancel_event)
                     release_user_nim_turn(user.user_id)
                     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Attachment {att_id} not found")
 
@@ -502,6 +512,7 @@ async def stream_message(
             ) as cur:
                 target_asst = await cur.fetchone()
             if not target_asst:
+                clear_active_turn(user.user_id, [conv_id], pre_cancel_event)
                 release_user_nim_turn(user.user_id)
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Target assistant message not found")
 
@@ -764,7 +775,8 @@ async def stream_message(
         "Default Language Schema (ASD-STE100): Write technical explanations in plain, clear English with short active-voice sentences, one main idea per sentence, and consistent terms (keep exact code, math, and JSON untouched; allow natural persona cadence and contractions in conversational replies).\n"
         "Client Screen Awareness: Output is read on a mobile portrait screen (~360dp wide, dark/light theme). Keep diagram labels short, Markdown tables concise, and SVGs responsive via viewBox.\n"
         "Use standard Markdown and clean LaTeX math ($...$ / $$...$$) for explanations, definitions, lists, and Q&A. "
-        "Emit fenced interactive blocks (aos-quiz, aos-blank, aos-form, html, svg, mermaid, aos-chart) only when an interactive widget or diagram clearly improves understanding; never wrap regular text points or summaries in aos-slides."
+        "Emit fenced interactive blocks (aos-quiz, aos-blank, aos-form, html, svg, mermaid, aos-chart) only when an interactive widget or diagram clearly improves understanding; never wrap regular text points or summaries in aos-slides.\n"
+        "Voice & TTS Cadence Support: Keep conversational explanations and persona phrasing natural for spoken playback using short clauses, ellipsis pauses (...), *stress* emphasis, and optional prosody tags ([pause 350ms], [slow]...[/slow], [fast]...[/fast], [low]...[/low], [high]...[/high], [stress]...[/stress]) when dramatic pacing fits (never inside code blocks, URLs, tables, or JSON)."
     ]
     if hint_parts:
         base_layers.append("# Active Turn Format Guidance\n" + "\n".join(hint_parts))
@@ -903,6 +915,11 @@ async def stream_message(
             user_role=user.role,
             context_stats=ctx_bundle.stats,
         )
+
+    if pre_cancel_event.is_set():
+        clear_active_turn(user.user_id, [conv_id], pre_cancel_event)
+        release_user_nim_turn(user.user_id)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Generation cancelled by user")
 
     return stream_with_background_completion(
         request,

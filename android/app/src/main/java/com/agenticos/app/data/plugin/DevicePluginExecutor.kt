@@ -111,6 +111,10 @@ class DevicePluginExecutor @Inject constructor(
                     Intent("com.android.settings.TTS_SETTINGS")
                 target.equals("settings:battery", ignoreCase = true) ->
                     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                target.equals("settings:notifications", ignoreCase = true) ->
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    }
                 target.equals("settings:app", ignoreCase = true) ->
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
                 target.startsWith("https://", ignoreCase = true) || target.startsWith("http://", ignoreCase = true) ->

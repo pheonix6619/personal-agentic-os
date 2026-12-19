@@ -121,7 +121,12 @@ interface SettingsRepository {
     suspend fun discoverMcpTools(serverId: String): McpDiscoveryResult
     suspend fun exportDiagnosticsSnapshot(): String
     suspend fun checkForAppUpdate(): OtaReleaseInfo
-    suspend fun downloadVerifiedUpdateApk(release: OtaReleaseInfo): java.io.File
+    suspend fun downloadVerifiedUpdateApk(
+        release: OtaReleaseInfo,
+        onProgress: suspend (progress: Float, downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
+    ): java.io.File
+    suspend fun hasAskedNotificationPermission(): Boolean
+    suspend fun markNotificationPermissionAsked()
 }
 
 interface PersonalityRepository {

@@ -56,6 +56,12 @@ describe('markdown and sandbox security', () => {
     expect(html).not.toContain('onerror');
     expect(html).toContain('<h1>Hello</h1>');
     expect(html).toContain('katex');
+
+    const ttsClean = renderSafeMarkdown('Hold on [pause 350ms] [slow]stay focused[/slow] on `[pause]`');
+    expect(ttsClean).toContain('stay focused');
+    expect(ttsClean).not.toContain('[pause 350ms]');
+    expect(ttsClean).not.toContain('[slow]');
+    expect(ttsClean).toContain('<code>[pause]</code>');
   });
 
   it('enforces nonce-gated strict CSP on sandboxed HTML iframes without unsafe-inline scripts', () => {

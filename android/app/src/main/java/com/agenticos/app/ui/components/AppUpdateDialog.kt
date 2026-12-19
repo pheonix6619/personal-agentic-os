@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agenticos.app.BuildConfig
+import com.agenticos.app.data.notify.AppNotificationCoordinator
 import com.agenticos.app.domain.model.OtaReleaseInfo
 import com.agenticos.app.domain.usecase.PreferencesAndExtensionsUseCase
 import com.agenticos.app.ui.theme.MonoTelemetryStyle
@@ -44,6 +45,9 @@ object OtaUpdateEvaluator {
 data class AppUpdateUiState(
     val availableRelease: OtaReleaseInfo? = null,
     val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
     val downloadedApkFile: File? = null,
     val errorMessage: String? = null,
 )
@@ -55,6 +59,7 @@ data class AppUpdateUiState(
 @HiltViewModel
 class AppUpdateViewModel @Inject constructor(
     private val prefsUseCase: PreferencesAndExtensionsUseCase,
+    private val notificationCoordinator: AppNotificationCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(AppUpdateUiState())
@@ -67,6 +72,11 @@ class AppUpdateViewModel @Inject constructor(
     private var downloadedVersionCode: Int? = null
 
     init {
+        checkForUpdatesOnOpen(force = true)
+    }
+
+    fun openOtaFromNotification() {
+        dismissedVersionCode = null
         checkForUpdatesOnOpen(force = true)
     }
 
@@ -92,6 +102,7 @@ class AppUpdateViewModel @Inject constructor(
                             downloadedApkFile = cachedFile,
                         )
                     }
+                    notificationCoordinator.notifyOtaAvailable(release)
                 }
             }
         }
@@ -115,23 +126,47 @@ class AppUpdateViewModel @Inject constructor(
         if (downloadJob?.isActive == true) return
 
         downloadJob = viewModelScope.launch {
-            _state.update { it.copy(isDownloading = true, errorMessage = null) }
+            _state.update {
+                it.copy(
+                    isDownloading = true,
+                    downloadProgress = 0f,
+                    downloadedBytes = 0L,
+                    totalBytes = release.byteSize,
+                    errorMessage = null,
+                )
+            }
+            notificationCoordinator.notifyOtaDownloading(release.versionName, 0f, 0L, release.byteSize)
             try {
-                val apkFile = prefsUseCase.downloadVerifiedUpdateApk(release)
+                val apkFile = prefsUseCase.downloadVerifiedUpdateApk(release) { progress, downloaded, total ->
+                    val effectiveTotal = if (total > 0L) total else release.byteSize
+                    _state.update {
+                        it.copy(
+                            downloadProgress = progress,
+                            downloadedBytes = downloaded,
+                            totalBytes = effectiveTotal,
+                        )
+                    }
+                    notificationCoordinator.notifyOtaDownloading(release.versionName, progress, downloaded, effectiveTotal)
+                }
                 downloadedVersionCode = release.versionCode
+                notificationCoordinator.notifyOtaReadyToInstall(release.versionName, apkFile)
                 _state.update {
                     it.copy(
                         isDownloading = false,
+                        downloadProgress = 1f,
                         downloadedApkFile = apkFile,
                     )
                 }
                 launchVerifiedApk(context, apkFile)
             } catch (ce: CancellationException) {
+                notificationCoordinator.cancelOtaProgress()
                 throw ce
             } catch (err: Exception) {
+                notificationCoordinator.cancelOtaProgress()
                 _state.update {
                     it.copy(
                         isDownloading = false,
+                        downloadProgress = 0f,
                         errorMessage = err.message ?: "Failed to download update APK.",
                     )
                 }
@@ -175,6 +210,14 @@ fun OtaUpgradePromptDialog(
                     style = MonoTelemetryStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (state.isDownloading) {
+                    AosDownloadProgress(
+                        label = "Downloading v${ota.versionName}…",
+                        progress = state.downloadProgress,
+                        downloadedBytes = state.downloadedBytes,
+                        totalBytes = state.totalBytes,
+                    )
+                }
                 state.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
                     Text(
                         text = err,

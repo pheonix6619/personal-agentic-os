@@ -63,6 +63,8 @@ export function speakText(
   }
   const clean = String(text || '')
     .replace(/```[\s\S]*?```/g, ' code block ')
+    .replace(/\[pause(?:\s+\d+(?:\.\d+)?(?:ms|s)?)?\s*]/gi, ' ... ')
+    .replace(/\[(slow|fast|low|high|stress)\]([\s\S]*?)\[\/\1\]/gi, '$2')
     .replace(/[#*_`>]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

@@ -3,6 +3,7 @@ package com.agenticos.app.ui.screens.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agenticos.app.BuildConfig
+import com.agenticos.app.data.notify.AppNotificationCoordinator
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.AssistantPersonality
 import com.agenticos.app.domain.model.DeclarativePluginInstall
@@ -41,6 +42,7 @@ class SettingsViewModel @Inject constructor(
     private val personalityManager: PersonalityManagerUseCase,
     private val voiceAssistant: VoiceAssistantUseCase,
     private val devicePlugin: DevicePluginUseCase,
+    private val notificationCoordinator: AppNotificationCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -682,6 +684,9 @@ class SettingsViewModel @Inject constructor(
             _state.update { it.copy(isCheckingUpdate = true, errorMessage = null, statusMessage = null) }
             try {
                 val release = prefsAndExtensions.checkForAppUpdate()
+                if (release.available && release.versionCode > BuildConfig.VERSION_CODE) {
+                    notificationCoordinator.notifyOtaAvailable(release)
+                }
                 val msg = when {
                     !release.available -> "No OTA release published on server yet."
                     release.versionCode > BuildConfig.VERSION_CODE ->
@@ -711,17 +716,40 @@ class SettingsViewModel @Inject constructor(
     private fun installAppUpdate() {
         val release = _state.value.otaRelease ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isDownloadingUpdate = true, errorMessage = null) }
+            _state.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    otaDownloadProgress = 0f,
+                    otaDownloadedBytes = 0L,
+                    otaTotalBytes = release.byteSize,
+                    errorMessage = null,
+                )
+            }
+            notificationCoordinator.notifyOtaDownloading(release.versionName, 0f, 0L, release.byteSize)
             try {
-                val apkFile = prefsAndExtensions.downloadVerifiedUpdateApk(release)
-                _state.update { it.copy(isDownloadingUpdate = false) }
+                val apkFile = prefsAndExtensions.downloadVerifiedUpdateApk(release) { progress, downloaded, total ->
+                    val effectiveTotal = if (total > 0L) total else release.byteSize
+                    _state.update {
+                        it.copy(
+                            otaDownloadProgress = progress,
+                            otaDownloadedBytes = downloaded,
+                            otaTotalBytes = effectiveTotal,
+                        )
+                    }
+                    notificationCoordinator.notifyOtaDownloading(release.versionName, progress, downloaded, effectiveTotal)
+                }
+                notificationCoordinator.notifyOtaReadyToInstall(release.versionName, apkFile)
+                _state.update { it.copy(isDownloadingUpdate = false, otaDownloadProgress = 1f) }
                 _effects.send(SettingsUiEffect.InstallApkFile(apkFile))
             } catch (ce: CancellationException) {
+                notificationCoordinator.cancelOtaProgress()
                 throw ce
             } catch (err: Exception) {
+                notificationCoordinator.cancelOtaProgress()
                 _state.update {
                     it.copy(
                         isDownloadingUpdate = false,
+                        otaDownloadProgress = 0f,
                         errorMessage = err.message ?: "Failed to download verified APK",
                     )
                 }

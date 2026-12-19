@@ -27,6 +27,8 @@ fun AosNavGraph(
     widthSizeClass: WindowWidthSizeClass,
     sharedText: String?,
     sharedImages: List<Uri>,
+    targetConversationId: String?,
+    onConsumeTargetConversation: () -> Unit,
     onConsumeShares: () -> Unit,
     initialStartDestination: String = AosRoutes.AUTH,
     navController: NavHostController = rememberNavController(),
@@ -52,6 +54,8 @@ fun AosNavGraph(
                 widthSizeClass = widthSizeClass,
                 sharedText = sharedText,
                 sharedImages = sharedImages,
+                targetConversationId = targetConversationId,
+                onConsumeTargetConversation = onConsumeTargetConversation,
                 onConsumeShares = onConsumeShares,
                 onNavigateToAuth = {
                     navController.navigate(AosRoutes.AUTH) {

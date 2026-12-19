@@ -60,6 +60,12 @@ class DeviceFileSaver @Inject constructor(
             file
         }
 
+    fun otaUpdateDestination(versionName: String): File {
+        val dir = File(context.cacheDir, "ota_updates").apply { mkdirs() }
+        val safeVer = versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
+        return File(dir, "PersonalAgenticOS-$safeVer.apk")
+    }
+
     suspend fun writeVerifiedOtaApk(versionName: String, expectedSha256: String, bytes: ByteArray): File =
         withContext(Dispatchers.IO) {
             require(bytes.isNotEmpty()) { "Downloaded APK is empty" }
@@ -71,9 +77,7 @@ class DeviceFileSaver @Inject constructor(
                     "APK SHA-256 verification failed"
                 }
             }
-            val dir = File(context.cacheDir, "ota_updates").apply { mkdirs() }
-            val safeVer = versionName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
-            val file = File(dir, "PersonalAgenticOS-$safeVer.apk")
+            val file = otaUpdateDestination(versionName)
             file.writeBytes(bytes)
             file
         }

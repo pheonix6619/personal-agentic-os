@@ -54,10 +54,12 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -137,6 +139,8 @@ fun WorkspaceRoute(
     widthSizeClass: WindowWidthSizeClass,
     sharedText: String?,
     sharedImages: List<Uri>,
+    targetConversationId: String?,
+    onConsumeTargetConversation: () -> Unit,
     onConsumeShares: () -> Unit,
     onNavigateToAuth: () -> Unit,
     onNavigateToProfile: () -> Unit,
@@ -168,6 +172,13 @@ fun WorkspaceRoute(
         }
         if (!sharedText.isNullOrBlank() || sharedImages.isNotEmpty()) {
             onConsumeShares()
+        }
+    }
+
+    LaunchedEffect(targetConversationId) {
+        if (!targetConversationId.isNullOrBlank()) {
+            viewModel.onEvent(WorkspaceUiEvent.SelectConversation(targetConversationId))
+            onConsumeTargetConversation()
         }
     }
 
@@ -946,16 +957,24 @@ private fun MessageRow(
                 },
             )
             if (isActiveStream && effectiveLifecycle == RequestLifecycleState.RESPONDING) {
+                @OptIn(ExperimentalMaterial3ExpressiveApi::class)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 2.dp),
                 ) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        color = LocalAtelierColors.current.signal,
-                        modifier = Modifier.size(12.dp),
-                    )
+                    if (reducedMotion) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = LocalAtelierColors.current.signal,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    } else {
+                        LoadingIndicator(
+                            color = LocalAtelierColors.current.signal,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     Text(
                         text = "Responding…",
                         style = MonoTelemetryStyle,
@@ -964,39 +983,18 @@ private fun MessageRow(
                 }
             }
         } else if (isActiveStream && effectiveLifecycle == RequestLifecycleState.PREPARING && activeToolName.isNullOrBlank() && message.thinkingText.isBlank()) {
-            val semantic = LocalAtelierColors.current
-            Surface(
-                color = semantic.codeWell,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = semantic.signal,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Preparing response…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    AosSkeletonBlock(reducedMotion = reducedMotion, height = 12.dp)
-                    AosSkeletonBlock(
-                        reducedMotion = reducedMotion,
-                        height = 12.dp,
-                        modifier = Modifier.fillMaxWidth(0.68f),
-                    )
-                }
+                AosSkeletonBlock(reducedMotion = reducedMotion, height = 10.dp)
+                AosSkeletonBlock(
+                    reducedMotion = reducedMotion,
+                    height = 10.dp,
+                    modifier = Modifier.fillMaxWidth(0.68f),
+                )
             }
         }
 
