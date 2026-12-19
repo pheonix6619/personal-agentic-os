@@ -34,8 +34,8 @@ android {
         applicationId = "com.agenticos.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.0.0"
+        versionCode = 19
+        versionName = "2.0.4"
 
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$defaultServerUrl\"")
 

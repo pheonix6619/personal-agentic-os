@@ -409,3 +409,9 @@ data class SinglePersonaResponseDto(
 data class EvolutionActionResponseDto(
     val entry: PersonaEvolutionLogDto,
 )
+
+@Serializable
+data class CancelTurnResponseDto(
+    val ok: Boolean = false,
+    val cancelled: Boolean = false,
+)

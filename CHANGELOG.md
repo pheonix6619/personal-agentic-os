@@ -4,9 +4,22 @@ Versioning rule:
 - Every individual feature increment receives a `+0.0.1` (`x.x.1`) bump.
 - Every bundled milestone release receives a `+0.1.0` (`x.1`) bump.
 
-## [Planned / Next Update — 2.0.1]
-- **UI Simplification (Message Footer):** Remove the redundant `Tree` prompt-tree button and `PromptTreeSheet` / `PromptTreeModal` trigger (`WorkspaceScreen.kt`, `App.svelte`) since users found it unnecessary in practice, alongside replacing deprecated `Icons.Outlined.VolumeUp` / `nativeClipboard` calls with `Icons.AutoMirrored.Outlined.VolumeUp` / platform `Clipboard`.
-- **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (while honoring reduced-motion preferences and mobile battery/FPS budgets).
+## [Planned / Next Update — 2.1.0]
+- **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (postponed from `2.0.4`).
+
+## [2.0.4] - 2026-12-19 (`versionCode = 19` · +4 feature increments from `2.0.0`)
+1. **Background Request Persistence (`ActiveTurnForegroundService`, `gateway.py`, `conversations.py`, `tasks.py`):**
+   - Added short-lived `FOREGROUND_SERVICE_DATA_SYNC` service during active chat/agent turns and voice model downloads so Android/MIUI does not freeze network sockets when switching apps.
+   - Added `Lifecycle.Event.ON_RESUME` active conversation sync in `WorkspaceScreen` + Battery Optimization shortcut in `SettingsScreen`.
+   - Decoupled backend SSE streaming from passive socket drops (finishing SQLite persistence in background) while adding explicit `POST /api/conversations/{conv_id}/cancel` and `POST /api/tasks/{task_id}/cancel` endpoints for **Stop**.
+2. **Expressive Per-Personality TTS (`SpeechScriptParser`, `Kokoro v1.0`, `BuiltInPersonaVoices`):**
+   - Added `Kokoro v1.0 Multi-Voice (int8)` (`126 MB`, 54 speakers inside one bundle) alongside per-personality `PersonaVoiceProfile` mappings (`Ultron`, `J.A.R.V.I.S.`, `F.R.I.D.A.Y.`, `E.D.I.T.H.`, `Tony Stark`, `Deadpool`, plus customizable speed/pitch/pause sliders in Settings).
+   - Added `SpeechScriptParser` to convert `...`, dots, paragraphs, `*emphasis*`, `[pause 500ms]`, `[slow]`, `[fast]`, `[low]`, `[high]` into timed chunks with real PCM silence gaps and System TTS `playSilentUtterance` pauses.
+3. **Lightweight STT Accuracy Upgrade (`OnDeviceVoiceCoordinator`, `VoiceModelCatalog`):**
+   - Activated `Silero VAD` segmentation + Android `NoiseSuppressor` / `AutomaticGainControl` on capture so silence/noise bursts no longer halllucinate spurious short words.
+   - Enabled `modified_beam_search` (`maxActivePaths=4`) + dynamic BPE persona/tech hotwords, added selective-`int8` `zipformer_en_2023_int8` (`69 MB`) & `whisper_base_en_int8` (`153 MB`), and added a System STT online/offline toggle (`preferOfflineSystemStt = false` default).
+4. **Workspace UI Declutter (`WorkspaceScreen.kt`, `App.svelte`):**
+   - Removed the redundant `Tree` prompt-tree button/modal (`WorkspaceScreen.kt` & `App.svelte`), removed the top `Device` chip & dropdown from the chat workspace (moving Battery/TTS/Device shortcuts into Settings), and resolved Compose `VolumeUp` / `Clipboard` deprecations.
 
 ## [2.0.0] - 2026-12-19 (`versionCode = 18`)
 Major Feature Release: Plugin Ecosystem, On-Device Voice & Full Codebase Audit:

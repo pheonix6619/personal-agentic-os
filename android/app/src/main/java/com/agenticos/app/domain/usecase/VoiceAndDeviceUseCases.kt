@@ -1,6 +1,7 @@
 package com.agenticos.app.domain.usecase
 
 import com.agenticos.app.data.plugin.DevicePluginExecutor
+import com.agenticos.app.data.sync.BackgroundTurnKeepAlive
 import com.agenticos.app.data.voice.OnDeviceVoiceCoordinator
 import com.agenticos.app.data.voice.VoiceModelManager
 import com.agenticos.app.data.voice.VoiceRuntimeStatus
@@ -23,16 +24,16 @@ class VoiceAssistantUseCase @Inject constructor(
 
     fun isModelInstalled(modelId: String): Boolean = modelManager.isInstalled(modelId)
 
-    fun startListening(prefs: VoicePreferences, onFinalText: (String) -> Unit) =
-        voiceCoordinator.startListening(prefs, onFinalText)
+    fun startListening(prefs: VoicePreferences, hotwords: List<String> = emptyList(), onFinalText: (String) -> Unit) =
+        voiceCoordinator.startListening(prefs, hotwords, onFinalText)
 
     fun stopListening(onFinalText: (String) -> Unit) =
         voiceCoordinator.stopListening(onFinalText)
 
     fun cancelListening() = voiceCoordinator.cancelListening()
 
-    fun speak(messageId: String, text: String, prefs: VoicePreferences) =
-        voiceCoordinator.speak(messageId, text, prefs)
+    fun speak(messageId: String, text: String, prefs: VoicePreferences, personalityId: String = "jarvis") =
+        voiceCoordinator.speak(messageId, text, prefs, personalityId)
 
     fun stopSpeaking() = voiceCoordinator.stopSpeaking()
 
@@ -56,4 +57,12 @@ class DevicePluginUseCase @Inject constructor(
 
     fun readDeviceInfo(): DevicePluginActionResult =
         executor.readDeviceInfo()
+}
+
+/** Manages ForegroundService (`dataSync`) lifetime strictly around active turns/downloads. */
+class BackgroundTurnUseCase @Inject constructor(
+    private val keepAlive: BackgroundTurnKeepAlive,
+) {
+    fun acquire(label: String) = keepAlive.acquire(label)
+    fun release() = keepAlive.release()
 }

@@ -8,6 +8,7 @@ import com.agenticos.app.data.local.PreferencesStore
 import com.agenticos.app.data.media.ImageCompressor
 import com.agenticos.app.data.remote.AttachmentDto
 import com.agenticos.app.data.remote.BackendApiClient
+import com.agenticos.app.data.remote.CancelTurnResponseDto
 import com.agenticos.app.data.remote.ConversationDetailDto
 import com.agenticos.app.data.remote.ConversationDto
 import com.agenticos.app.data.remote.ConversationListDto
@@ -315,6 +316,14 @@ class ChatRepositoryImpl @Inject constructor(
             put("approve", approve)
         }
         emitAll(sseClient.streamPost(url, json.encodeToString(payload)))
+    }
+
+    override suspend fun cancelActiveTurn(conversationId: String) {
+        api.postJson(
+            "/api/conversations/$conversationId/cancel",
+            "{}",
+            CancelTurnResponseDto.serializer(),
+        )
     }
 
     private fun ConversationDto.toDomain() = Conversation(

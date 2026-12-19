@@ -23,7 +23,9 @@ enum class VoiceModelArch {
     STREAMING_ZIPFORMER,
     MOONSHINE_TINY,
     WHISPER_TINY,
+    WHISPER_BASE_EN,
     VITS_PIPER,
+    KOKORO,
 }
 
 enum class VoiceModelInstallState {
@@ -77,16 +79,55 @@ data class VoiceModelItem(
     val errorMessage: String? = null,
 )
 
+data class PersonaVoiceProfile(
+    val kokoroSpeakerId: Int = 26,
+    val baseSpeed: Float = 1.0f,
+    val basePitch: Float = 1.0f,
+    val pauseMultiplier: Float = 1.0f,
+)
+
+object BuiltInPersonaVoices {
+    val kokoroSpeakers: List<Pair<Int, String>> = listOf(
+        26 to "George (British M)",
+        24 to "Daniel (British M)",
+        17 to "Onyx (Deep M)",
+        14 to "Fenrir (Bold M)",
+        16 to "Michael (Calm M)",
+        18 to "Puck (Lively M)",
+        21 to "Emma (British F)",
+        23 to "Lily (British F)",
+        3 to "Heart (Warm F)",
+        7 to "Nova (Clear F)",
+        10 to "Sky (Soft F)",
+        0 to "Alloy (Neutral F)",
+    )
+
+    fun forPersonality(personalityId: String): PersonaVoiceProfile = when (personalityId.lowercase()) {
+        "ultron" -> PersonaVoiceProfile(kokoroSpeakerId = 17, baseSpeed = 0.85f, basePitch = 0.78f, pauseMultiplier = 1.35f)
+        "jarvis" -> PersonaVoiceProfile(kokoroSpeakerId = 26, baseSpeed = 0.98f, basePitch = 0.95f, pauseMultiplier = 1.12f)
+        "friday" -> PersonaVoiceProfile(kokoroSpeakerId = 21, baseSpeed = 1.02f, basePitch = 1.02f, pauseMultiplier = 1.00f)
+        "edith" -> PersonaVoiceProfile(kokoroSpeakerId = 23, baseSpeed = 1.00f, basePitch = 1.04f, pauseMultiplier = 1.05f)
+        "tony_stark" -> PersonaVoiceProfile(kokoroSpeakerId = 16, baseSpeed = 1.06f, basePitch = 0.97f, pauseMultiplier = 0.95f)
+        "deadpool" -> PersonaVoiceProfile(kokoroSpeakerId = 18, baseSpeed = 1.10f, basePitch = 1.08f, pauseMultiplier = 0.90f)
+        else -> PersonaVoiceProfile()
+    }
+}
+
 data class VoicePreferences(
     val sttEngine: VoiceEngineType = VoiceEngineType.SYSTEM_ON_DEVICE,
     val ttsEngine: VoiceEngineType = VoiceEngineType.SYSTEM_ON_DEVICE,
     val language: VoiceLanguage = VoiceLanguage.EN_IN,
     val speechSpeed: Float = 1.0f,
     val autoSpeakReplies: Boolean = false,
+    val preferOfflineSystemStt: Boolean = false,
     val selectedSystemVoiceName: String = "",
-    val activeSttModelId: String = "zipformer_en_in_int8",
-    val activeTtsModelId: String = "piper_en_us_lessac_int8",
-)
+    val activeSttModelId: String = "zipformer_en_2023_int8",
+    val activeTtsModelId: String = "kokoro_multi_lang_int8",
+    val personaVoiceOverrides: Map<String, PersonaVoiceProfile> = emptyMap(),
+) {
+    fun effectiveProfileFor(personalityId: String): PersonaVoiceProfile =
+        personaVoiceOverrides[personalityId] ?: BuiltInPersonaVoices.forPersonality(personalityId)
+}
 
 object VoiceModelCatalog {
     val models: List<VoiceModelSpec> = listOf(
@@ -106,6 +147,40 @@ object VoiceModelCatalog {
                     relativePath = "silero_vad.int8.onnx",
                     url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx",
                     expectedBytes = 212_860L,
+                ),
+            ),
+        ),
+        VoiceModelSpec(
+            id = "zipformer_en_2023_int8",
+            name = "Streaming Zipformer EN (int8)",
+            kind = VoiceModelKind.STT,
+            arch = VoiceModelArch.STREAMING_ZIPFORMER,
+            languageLabel = "English (General + Tech)",
+            version = "2023-06-26",
+            sizeMb = 69,
+            ramMb = 210,
+            license = "Apache-2.0",
+            description = "Selective int8 streaming transducer with modified beam search & persona/tech hotwords (~69 MB).",
+            files = listOf(
+                VoiceModelFileSpec(
+                    relativePath = "encoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+                    expectedBytes = 71_083_163L,
+                ),
+                VoiceModelFileSpec(
+                    relativePath = "decoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+                    expectedBytes = 1_307_236L,
+                ),
+                VoiceModelFileSpec(
+                    relativePath = "joiner.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
+                    expectedBytes = 259_335L,
+                ),
+                VoiceModelFileSpec(
+                    relativePath = "tokens.txt",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main/tokens.txt",
+                    expectedBytes = 5_048L,
                 ),
             ),
         ),
@@ -157,6 +232,35 @@ object VoiceModelCatalog {
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2",
         ),
         VoiceModelSpec(
+            id = "whisper_base_en_int8",
+            name = "Whisper Base EN (int8)",
+            kind = VoiceModelKind.STT,
+            arch = VoiceModelArch.WHISPER_BASE_EN,
+            languageLabel = "English (High Accuracy)",
+            version = "1.0",
+            sizeMb = 153,
+            ramMb = 350,
+            license = "MIT",
+            description = "Selective int8 Whisper Base English weights (~153 MB) paired with Silero VAD for crisp dictation & punctuation.",
+            files = listOf(
+                VoiceModelFileSpec(
+                    relativePath = "base.en-encoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/main/base.en-encoder.int8.onnx",
+                    expectedBytes = 29_120_534L,
+                ),
+                VoiceModelFileSpec(
+                    relativePath = "base.en-decoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/main/base.en-decoder.int8.onnx",
+                    expectedBytes = 130_669_978L,
+                ),
+                VoiceModelFileSpec(
+                    relativePath = "base.en-tokens.txt",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base.en/resolve/main/base.en-tokens.txt",
+                    expectedBytes = 835_554L,
+                ),
+            ),
+        ),
+        VoiceModelSpec(
             id = "whisper_tiny_int8",
             name = "Whisper Tiny Multilingual (int8)",
             kind = VoiceModelKind.STT,
@@ -168,6 +272,19 @@ object VoiceModelCatalog {
             license = "MIT",
             description = "Compact multilingual Whisper bundle supporting English, Telugu, and 90+ languages.",
             archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2",
+        ),
+        VoiceModelSpec(
+            id = "kokoro_multi_lang_int8",
+            name = "Kokoro v1.0 Multi-Voice (int8)",
+            kind = VoiceModelKind.TTS,
+            arch = VoiceModelArch.KOKORO,
+            languageLabel = "English + Multi (54 Voices)",
+            version = "1.0",
+            sizeMb = 126,
+            ramMb = 240,
+            license = "Apache-2.0",
+            description = "Expressive neural TTS with 54 distinct voices mapped per personality (Ultron, J.A.R.V.I.S., F.R.I.D.A.Y., etc.).",
+            archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
         ),
         VoiceModelSpec(
             id = "piper_en_us_lessac_int8",

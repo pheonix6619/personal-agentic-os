@@ -2,6 +2,8 @@ package com.agenticos.app.data.voice
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +12,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -18,6 +22,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
+import com.agenticos.app.domain.model.PersonaVoiceProfile
 import com.agenticos.app.domain.model.SttSessionState
 import com.agenticos.app.domain.model.TtsPlaybackState
 import com.agenticos.app.domain.model.VoiceEngineType
@@ -31,6 +36,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
@@ -81,9 +87,12 @@ class OnDeviceVoiceCoordinator @Inject constructor(
     val status: StateFlow<VoiceRuntimeStatus> = _status.asStateFlow()
 
     private var systemRecognizer: SpeechRecognizer? = null
+    @Volatile
+    private var systemRecognizerReady = false
     private var systemTts: TextToSpeech? = null
     private var systemTtsReady = false
 
+    private val nativeModelLock = Any()
     private var sherpaOnlineRecognizer: OnlineRecognizer? = null
     private var sherpaOfflineRecognizer: OfflineRecognizer? = null
     private var sherpaLoadedSttId: String? = null
@@ -91,18 +100,38 @@ class OnDeviceVoiceCoordinator @Inject constructor(
 
     private var sherpaTts: OfflineTts? = null
     private var sherpaLoadedTtsId: String? = null
+    private var sherpaLoadedTtsArch: VoiceModelArch? = null
 
     private var recordingJob: Job? = null
     private var ttsJob: Job? = null
     private var idleUnloadJob: Job? = null
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
-    private val audioBufferChunks = mutableListOf<FloatArray>()
+    private val vadSpeechSegments = mutableListOf<FloatArray>()
+    private val rawFallbackChunks = mutableListOf<FloatArray>()
+
+    fun onTrimMemory(level: Int) {
+        @Suppress("DEPRECATION")
+        val shouldTrim = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        if (shouldTrim && _status.value.sttState == SttSessionState.IDLE && _status.value.ttsState == TtsPlaybackState.IDLE) {
+            releaseNativeModelsNow()
+        }
+    }
+
+    private fun hasMemoryHeadroomForModel(requiredRamMb: Int): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return true
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        if (info.lowMemory) return false
+        val availMb = info.availMem / (1024L * 1024L)
+        return availMb >= (requiredRamMb.toLong() + 96L)
+    }
 
     fun hasRecordPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    fun startListening(prefs: VoicePreferences, onFinalText: (String) -> Unit) {
+    fun startListening(prefs: VoicePreferences, extraHotwords: List<String> = emptyList(), onFinalText: (String) -> Unit) {
         if (!hasRecordPermission()) {
             _status.update { it.copy(sttState = SttSessionState.ERROR, errorMessage = "Microphone permission required.") }
             return
@@ -110,9 +139,10 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         stopSpeaking()
         idleUnloadJob?.cancel()
 
-        val useSherpa = prefs.sttEngine == VoiceEngineType.SHERPA_ONNX &&
-            modelManager.isInstalled(prefs.activeSttModelId)
-        if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && !useSherpa) {
+        val sherpaAvailable = modelManager.isInstalled(prefs.activeSttModelId)
+        val useSherpa = (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && sherpaAvailable) ||
+            (prefs.sttEngine == VoiceEngineType.SYSTEM_ON_DEVICE && !SpeechRecognizer.isRecognitionAvailable(context) && sherpaAvailable)
+        if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && !sherpaAvailable) {
             _status.update {
                 it.copy(
                     sttState = SttSessionState.ERROR,
@@ -132,9 +162,9 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             )
         }
         if (useSherpa) {
-            startSherpaListening(prefs, onFinalText)
+            startSherpaListening(prefs, extraHotwords, onFinalText)
         } else {
-            startSystemListening(prefs, onFinalText)
+            startSystemListening(prefs, extraHotwords, allowRetry = true, forceStandardRecognizer = false, onFinalText = onFinalText)
         }
     }
 
@@ -146,7 +176,11 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             finalizeSherpaOfflineIfBuffered(onFinalText)
         } else {
             scope.launch(Dispatchers.Main) {
-                runCatching { systemRecognizer?.stopListening() }
+                if (systemRecognizerReady) {
+                    runCatching { systemRecognizer?.stopListening() }
+                } else {
+                    cancelListening()
+                }
             }
         }
         scheduleIdleRelease()
@@ -155,8 +189,11 @@ class OnDeviceVoiceCoordinator @Inject constructor(
     fun cancelListening() {
         recordingJob?.cancel()
         recordingJob = null
-        audioBufferChunks.clear()
+        synchronized(vadSpeechSegments) { vadSpeechSegments.clear() }
+        synchronized(rawFallbackChunks) { rawFallbackChunks.clear() }
+        sherpaVad?.reset()
         scope.launch(Dispatchers.Main) {
+            systemRecognizerReady = false
             runCatching {
                 systemRecognizer?.cancel()
                 systemRecognizer?.destroy()
@@ -173,32 +210,25 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         scheduleIdleRelease()
     }
 
-    fun speak(messageId: String, rawText: String, prefs: VoicePreferences) {
-        val cleanText = sanitizeSpeechText(rawText)
-        if (cleanText.isBlank()) return
+    fun speak(messageId: String, rawText: String, prefs: VoicePreferences, personalityId: String = "jarvis") {
+        val profile = prefs.effectiveProfileFor(personalityId)
+        val segments = SpeechScriptParser.parse(rawText, profile)
+        if (segments.isEmpty()) return
         stopSpeaking()
         idleUnloadJob?.cancel()
 
-        // Telugu TTS uses System Android TextToSpeech cleanly; English can use Sherpa Piper when downloaded.
+        val hasTelugu = prefs.language == VoiceLanguage.TE_IN || segments.any { containsTeluguScript(it.text) }
+        val activeTtsSpec = VoiceModelCatalog.byId(prefs.activeTtsModelId)
         val useSherpa = prefs.ttsEngine == VoiceEngineType.SHERPA_ONNX &&
-            prefs.language != VoiceLanguage.TE_IN &&
-            !containsTeluguScript(cleanText) &&
-            modelManager.isInstalled(prefs.activeTtsModelId)
-
-        if (prefs.ttsEngine == VoiceEngineType.SHERPA_ONNX &&
-            prefs.language != VoiceLanguage.TE_IN &&
-            !containsTeluguScript(cleanText) &&
-            !modelManager.isInstalled(prefs.activeTtsModelId)
-        ) {
-            // Fall back cleanly to System TTS if Piper bundle is not downloaded yet
-            speakWithSystemTts(messageId, cleanText, prefs)
-            return
-        }
+            !hasTelugu &&
+            activeTtsSpec != null &&
+            modelManager.isInstalled(prefs.activeTtsModelId) &&
+            hasMemoryHeadroomForModel(activeTtsSpec.ramMb)
 
         if (useSherpa) {
-            speakWithSherpaTts(messageId, cleanText, prefs)
+            speakWithSherpaTts(messageId, segments, prefs, profile, activeTtsSpec!!.arch)
         } else {
-            speakWithSystemTts(messageId, cleanText, prefs)
+            speakWithSystemTts(messageId, segments, prefs, profile)
         }
     }
 
@@ -219,39 +249,47 @@ class OnDeviceVoiceCoordinator @Inject constructor(
     fun refreshSystemVoices() {
         ensureSystemTts { tts ->
             val names = runCatching {
-                tts.voices?.map { it.name }?.sorted()?.take(30) ?: emptyList()
+                tts.voices?.map { it.name }?.sorted()?.take(40) ?: emptyList()
             }.getOrDefault(emptyList())
             _status.update { it.copy(availableSystemVoices = names) }
         }
     }
 
     fun releaseNativeModelsNow() {
-        runCatching { sherpaOnlineRecognizer?.release() }
-        runCatching { sherpaOfflineRecognizer?.release() }
-        runCatching { sherpaVad?.release() }
-        runCatching { sherpaTts?.release() }
-        sherpaOnlineRecognizer = null
-        sherpaOfflineRecognizer = null
-        sherpaVad = null
-        sherpaTts = null
-        sherpaLoadedSttId = null
-        sherpaLoadedTtsId = null
+        synchronized(nativeModelLock) {
+            runCatching { sherpaOnlineRecognizer?.release() }
+            runCatching { sherpaOfflineRecognizer?.release() }
+            runCatching { sherpaVad?.release() }
+            runCatching { sherpaTts?.release() }
+            sherpaOnlineRecognizer = null
+            sherpaOfflineRecognizer = null
+            sherpaVad = null
+            sherpaTts = null
+            sherpaLoadedSttId = null
+            sherpaLoadedTtsId = null
+            sherpaLoadedTtsArch = null
+        }
     }
 
     private fun releaseNativeSttOnly() {
-        runCatching { sherpaOnlineRecognizer?.release() }
-        runCatching { sherpaOfflineRecognizer?.release() }
-        runCatching { sherpaVad?.release() }
-        sherpaOnlineRecognizer = null
-        sherpaOfflineRecognizer = null
-        sherpaVad = null
-        sherpaLoadedSttId = null
+        synchronized(nativeModelLock) {
+            runCatching { sherpaOnlineRecognizer?.release() }
+            runCatching { sherpaOfflineRecognizer?.release() }
+            runCatching { sherpaVad?.release() }
+            sherpaOnlineRecognizer = null
+            sherpaOfflineRecognizer = null
+            sherpaVad = null
+            sherpaLoadedSttId = null
+        }
     }
 
     private fun releaseNativeTtsOnly() {
-        runCatching { sherpaTts?.release() }
-        sherpaTts = null
-        sherpaLoadedTtsId = null
+        synchronized(nativeModelLock) {
+            runCatching { sherpaTts?.release() }
+            sherpaTts = null
+            sherpaLoadedTtsId = null
+            sherpaLoadedTtsArch = null
+        }
     }
 
     private fun scheduleIdleRelease() {
@@ -264,25 +302,68 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         }
     }
 
-    private fun startSystemListening(prefs: VoicePreferences, onFinalText: (String) -> Unit) {
+    private fun startSystemListening(
+        prefs: VoicePreferences,
+        extraHotwords: List<String>,
+        allowRetry: Boolean,
+        forceStandardRecognizer: Boolean,
+        onFinalText: (String) -> Unit,
+    ) {
         scope.launch(Dispatchers.Main) {
-            runCatching { systemRecognizer?.destroy() }
-            val recognizer = if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(context)
+            systemRecognizerReady = false
+            runCatching {
+                systemRecognizer?.cancel()
+                systemRecognizer?.destroy()
+                systemRecognizer = null
+            }
+            // Brief settle pause prevents Android AudioHAL / binder race causing ERROR_CLIENT (code 5) after TTS or previous mic stop
+            delay(140L)
+            if (_status.value.sttState != SttSessionState.LISTENING) return@launch
+
+            val useOfflineApi = !forceStandardRecognizer &&
+                prefs.preferOfflineSystemStt &&
+                Build.VERSION.SDK_INT >= 31 &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+            val recognizer = runCatching {
+                if (useOfflineApi) {
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(context)
+                }
+            }.getOrNull()
+
+            if (recognizer == null) {
+                if (modelManager.isInstalled(prefs.activeSttModelId)) {
+                    startSherpaListening(prefs, extraHotwords, onFinalText)
+                } else {
+                    _status.update {
+                        it.copy(
+                            sttState = SttSessionState.ERROR,
+                            amplitudeLevel = 0f,
+                            errorMessage = "System speech service unavailable. Download Streaming Zipformer EN in Settings -> Voice & Speech.",
+                        )
+                    }
+                }
+                return@launch
             }
             systemRecognizer = recognizer
+
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                if (!forceStandardRecognizer && prefs.preferOfflineSystemStt) {
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                }
                 if (prefs.language != VoiceLanguage.AUTO) {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.language.tag)
                 }
             }
             recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) = Unit
+                override fun onReadyForSpeech(params: Bundle?) {
+                    systemRecognizerReady = true
+                }
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) {
                     val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
@@ -290,21 +371,43 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() {
+                    systemRecognizerReady = false
                     _status.update { it.copy(sttState = SttSessionState.PROCESSING, amplitudeLevel = 0f) }
                 }
                 override fun onError(error: Int) {
+                    systemRecognizerReady = false
+                    runCatching { recognizer.destroy() }
+                    if (systemRecognizer === recognizer) systemRecognizer = null
+
+                    if (allowRetry && (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
+                        startSystemListening(prefs, extraHotwords, allowRetry = false, forceStandardRecognizer = true, onFinalText = onFinalText)
+                        return
+                    }
+                    if ((error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_NETWORK) &&
+                        modelManager.isInstalled(prefs.activeSttModelId)
+                    ) {
+                        _status.update { it.copy(sttState = SttSessionState.LISTENING, partialTranscript = "", errorMessage = null) }
+                        startSherpaListening(prefs, extraHotwords, onFinalText)
+                        return
+                    }
                     val msg = when (error) {
                         SpeechRecognizer.ERROR_AUDIO -> "Audio capture error."
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied."
                         SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected."
+                        SpeechRecognizer.ERROR_CLIENT ->
+                            "Android mic client rejected request (code 5). Ensure Google Speech Services is enabled or download Streaming Zipformer EN in Settings."
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy; tap Mic again."
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "Offline speech pack unavailable on device; download a Sherpa-ONNX model in Settings."
+                            "Network speech recognizer unavailable; enable Offline mode or download a Sherpa-ONNX model in Settings."
                         else -> "Speech recognition failed (code $error)."
                     }
                     _status.update { it.copy(sttState = SttSessionState.ERROR, amplitudeLevel = 0f, errorMessage = msg) }
                 }
                 override fun onResults(results: Bundle?) {
+                    systemRecognizerReady = false
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    runCatching { recognizer.destroy() }
+                    if (systemRecognizer === recognizer) systemRecognizer = null
                     _status.update {
                         it.copy(
                             sttState = SttSessionState.IDLE,
@@ -323,16 +426,30 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
-            recognizer.startListening(intent)
+            runCatching { recognizer.startListening(intent) }.onFailure { err ->
+                runCatching { recognizer.destroy() }
+                if (systemRecognizer === recognizer) systemRecognizer = null
+                _status.update {
+                    it.copy(
+                        sttState = SttSessionState.ERROR,
+                        amplitudeLevel = 0f,
+                        errorMessage = err.message ?: "Unable to start microphone.",
+                    )
+                }
+            }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun startSherpaListening(prefs: VoicePreferences, onFinalText: (String) -> Unit) {
+    private fun startSherpaListening(
+        prefs: VoicePreferences,
+        extraHotwords: List<String>,
+        onFinalText: (String) -> Unit,
+    ) {
         recordingJob?.cancel()
-        audioBufferChunks.clear()
+        synchronized(vadSpeechSegments) { vadSpeechSegments.clear() }
+        synchronized(rawFallbackChunks) { rawFallbackChunks.clear() }
         recordingJob = scope.launch(Dispatchers.IO) {
-            // Mutual exclusion: never hold TTS and STT ONNX models in RAM simultaneously
             releaseNativeTtsOnly()
             val spec = VoiceModelCatalog.byId(prefs.activeSttModelId)
             if (spec == null) {
@@ -340,7 +457,14 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 return@launch
             }
             try {
-                ensureSherpaSttLoaded(spec.id, spec.arch, prefs.language)
+                val specRam = spec.ramMb
+                if (!hasMemoryHeadroomForModel(specRam)) {
+                    releaseNativeModelsNow()
+                    if (!hasMemoryHeadroomForModel(specRam)) {
+                        error("Low device memory (< $specRam MB available). Free RAM or switch to System STT.")
+                    }
+                }
+                ensureSherpaSttLoaded(spec.id, spec.arch, prefs.language, extraHotwords)
             } catch (err: Exception) {
                 _status.update {
                     it.copy(sttState = SttSessionState.ERROR, errorMessage = "Failed to load local STT model: ${err.message}")
@@ -367,9 +491,19 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 return@launch
             }
 
-            val shortBuf = ShortArray(1024)
+            val noiseSuppressor = runCatching {
+                if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true } else null
+            }.getOrNull()
+            val agc = runCatching {
+                if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(recorder.audioSessionId)?.apply { enabled = true } else null
+            }.getOrNull()
+
+            val shortBuf = ShortArray(512)
             val onlineRec = sherpaOnlineRecognizer
             val onlineStream = onlineRec?.createStream("")
+            val vad = sherpaVad?.apply { reset() }
+            var speechHangover = 0
+
             try {
                 recorder.startRecording()
                 while (isActive && _status.value.sttState == SttSessionState.LISTENING) {
@@ -385,20 +519,42 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                     }
                     _status.update { it.copy(amplitudeLevel = (peak * 2.5f).coerceIn(0f, 1f)) }
 
+                    if (vad != null && floats.size == 512) {
+                        vad.acceptWaveform(floats)
+                        while (!vad.empty()) {
+                            val segSamples = vad.front().samples
+                            vad.pop()
+                            if (segSamples.isNotEmpty()) {
+                                synchronized(vadSpeechSegments) {
+                                    if (vadSpeechSegments.size < 96) {
+                                        vadSpeechSegments.add(segSamples.copyOf())
+                                    }
+                                }
+                            }
+                        }
+                        if (vad.isSpeechDetected()) {
+                            speechHangover = 18
+                        } else if (speechHangover > 0) {
+                            speechHangover -= 1
+                        }
+                    }
+
                     if (onlineRec != null && onlineStream != null) {
-                        onlineStream.acceptWaveform(floats, sampleRate)
-                        while (onlineRec.isReady(onlineStream)) {
-                            onlineRec.decode(onlineStream)
+                        if (vad == null || speechHangover > 0) {
+                            onlineStream.acceptWaveform(floats, sampleRate)
+                            while (onlineRec.isReady(onlineStream)) {
+                                onlineRec.decode(onlineStream)
+                            }
+                            val partial = onlineRec.getResult(onlineStream).text.trim()
+                            if (partial.isNotBlank()) {
+                                _status.update { it.copy(partialTranscript = partial) }
+                            }
                         }
-                        val partial = onlineRec.getResult(onlineStream).text.trim()
-                        if (partial.isNotBlank()) {
-                            _status.update { it.copy(partialTranscript = partial) }
-                        }
-                    } else {
-                        synchronized(audioBufferChunks) {
-                            // Cap buffer to ~45 seconds in memory to bound RAM
-                            if (audioBufferChunks.size < 720) {
-                                audioBufferChunks.add(floats)
+                    } else if (vad == null || speechHangover > 0 || peak > 0.04f) {
+                        synchronized(rawFallbackChunks) {
+                            // Bound fallback audio buffer (~45s max)
+                            if (rawFallbackChunks.size < 1400) {
+                                rawFallbackChunks.add(floats)
                             }
                         }
                     }
@@ -406,6 +562,8 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             } catch (ce: CancellationException) {
                 throw ce
             } finally {
+                runCatching { noiseSuppressor?.release() }
+                runCatching { agc?.release() }
                 runCatching {
                     recorder.stop()
                     recorder.release()
@@ -435,47 +593,88 @@ class OnDeviceVoiceCoordinator @Inject constructor(
 
     private fun finalizeSherpaOfflineIfBuffered(onFinalText: (String) -> Unit) {
         val offlineRec = sherpaOfflineRecognizer ?: return
-        val chunks = synchronized(audioBufferChunks) {
-            val copy = audioBufferChunks.toList()
-            audioBufferChunks.clear()
+        sherpaVad?.let { vad ->
+            runCatching {
+                vad.flush()
+                while (!vad.empty()) {
+                    val seg = vad.front().samples
+                    vad.pop()
+                    if (seg.isNotEmpty()) {
+                        synchronized(vadSpeechSegments) { vadSpeechSegments.add(seg.copyOf()) }
+                    }
+                }
+            }
+        }
+
+        val vadSegments = synchronized(vadSpeechSegments) {
+            val copy = vadSpeechSegments.toList()
+            vadSpeechSegments.clear()
             copy
         }
-        if (chunks.isEmpty()) {
+        val rawFallback = synchronized(rawFallbackChunks) {
+            val copy = rawFallbackChunks.toList()
+            rawFallbackChunks.clear()
+            copy
+        }
+
+        val segmentsToDecode: List<FloatArray> = when {
+            vadSegments.isNotEmpty() -> vadSegments
+            rawFallback.isNotEmpty() -> {
+                val totalLen = rawFallback.sumOf { it.size }
+                val merged = FloatArray(totalLen)
+                var offset = 0
+                for (c in rawFallback) {
+                    System.arraycopy(c, 0, merged, offset, c.size)
+                    offset += c.size
+                }
+                listOf(merged)
+            }
+            else -> emptyList()
+        }
+
+        if (segmentsToDecode.isEmpty()) {
             _status.update { it.copy(sttState = SttSessionState.IDLE, amplitudeLevel = 0f) }
             return
         }
+
         _status.update { it.copy(sttState = SttSessionState.PROCESSING, amplitudeLevel = 0f) }
         scope.launch(Dispatchers.IO) {
-            val totalLen = chunks.sumOf { it.size }
-            val merged = FloatArray(totalLen)
-            var offset = 0
-            for (c in chunks) {
-                System.arraycopy(c, 0, merged, offset, c.size)
-                offset += c.size
-            }
-            val stream = offlineRec.createStream()
+            val transcriptParts = mutableListOf<String>()
             try {
-                stream.acceptWaveform(merged, 16000)
-                offlineRec.decode(stream)
-                val text = offlineRec.getResult(stream).text.trim()
+                for (audioSamples in segmentsToDecode) {
+                    val stream = offlineRec.createStream()
+                    try {
+                        stream.acceptWaveform(audioSamples, 16000)
+                        offlineRec.decode(stream)
+                        val piece = offlineRec.getResult(stream).text.trim()
+                        if (piece.isNotBlank()) transcriptParts += piece
+                    } finally {
+                        stream.release()
+                    }
+                }
+                val finalTxt = transcriptParts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
                 _status.update {
                     it.copy(
                         sttState = SttSessionState.IDLE,
                         partialTranscript = "",
-                        finalTranscript = text,
+                        finalTranscript = finalTxt,
                     )
                 }
-                if (text.isNotBlank()) {
-                    withContext(Dispatchers.Main) { onFinalText(text) }
+                if (finalTxt.isNotBlank()) {
+                    withContext(Dispatchers.Main) { onFinalText(finalTxt) }
                 }
             } finally {
-                stream.release()
                 scheduleIdleRelease()
             }
         }
     }
 
-    private fun ensureSherpaSttLoaded(modelId: String, arch: VoiceModelArch, language: VoiceLanguage) {
+    private fun ensureSherpaSttLoaded(
+        modelId: String,
+        arch: VoiceModelArch,
+        language: VoiceLanguage,
+        extraHotwords: List<String>,
+    ) {
         if (sherpaLoadedSttId == modelId && (sherpaOnlineRecognizer != null || sherpaOfflineRecognizer != null)) {
             return
         }
@@ -490,7 +689,14 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 sherpaVad = Vad(
                     null,
                     VadModelConfig(
-                        sileroVadModelConfig = SileroVadModelConfig(model = vadFile.absolutePath),
+                        sileroVadModelConfig = SileroVadModelConfig(
+                            model = vadFile.absolutePath,
+                            threshold = 0.45f,
+                            minSilenceDuration = 0.25f,
+                            minSpeechDuration = 0.12f,
+                            windowSize = 512,
+                            maxSpeechDuration = 20.0f,
+                        ),
                         sampleRate = 16000,
                         numThreads = 1,
                         provider = "cpu",
@@ -504,18 +710,49 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 val enc = findFile(dir, "encoder", ".onnx")?.absolutePath ?: error("Missing encoder")
                 val dec = findFile(dir, "decoder", ".onnx")?.absolutePath ?: error("Missing decoder")
                 val joiner = findFile(dir, "joiner", ".onnx")?.absolutePath ?: error("Missing joiner")
-                val cfg = OnlineRecognizerConfig(
-                    modelConfig = OnlineModelConfig(
-                        transducer = OnlineTransducerModelConfig(encoder = enc, decoder = dec, joiner = joiner),
-                        tokens = tokensPath,
-                        numThreads = 2,
-                        provider = "cpu",
-                        debug = false,
-                    ),
-                    enableEndpoint = true,
-                    decodingMethod = "greedy_search",
+                val onlineModelCfg = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(encoder = enc, decoder = dec, joiner = joiner),
+                    tokens = tokensPath,
+                    numThreads = 2,
+                    provider = "cpu",
+                    debug = false,
                 )
-                sherpaOnlineRecognizer = OnlineRecognizer(null, cfg)
+                val hotwordsPath = prepareBpeHotwordsFile(File(tokensPath), extraHotwords)
+                sherpaOnlineRecognizer = if (hotwordsPath != null) {
+                    runCatching {
+                        OnlineRecognizer(
+                            null,
+                            OnlineRecognizerConfig(
+                                modelConfig = onlineModelCfg,
+                                enableEndpoint = true,
+                                decodingMethod = "modified_beam_search",
+                                maxActivePaths = 4,
+                                hotwordsFile = hotwordsPath,
+                                hotwordsScore = 1.6f,
+                            ),
+                        )
+                    }.getOrElse {
+                        OnlineRecognizer(
+                            null,
+                            OnlineRecognizerConfig(
+                                modelConfig = onlineModelCfg,
+                                enableEndpoint = true,
+                                decodingMethod = "modified_beam_search",
+                                maxActivePaths = 4,
+                            ),
+                        )
+                    }
+                } else {
+                    OnlineRecognizer(
+                        null,
+                        OnlineRecognizerConfig(
+                            modelConfig = onlineModelCfg,
+                            enableEndpoint = true,
+                            decodingMethod = "modified_beam_search",
+                            maxActivePaths = 4,
+                        ),
+                    )
+                }
             }
             VoiceModelArch.MOONSHINE_TINY -> {
                 val pre = findFile(dir, "preprocess", ".onnx")?.absolutePath ?: error("Missing preprocess")
@@ -538,13 +775,17 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 )
                 sherpaOfflineRecognizer = OfflineRecognizer(null, cfg)
             }
-            VoiceModelArch.WHISPER_TINY -> {
+            VoiceModelArch.WHISPER_TINY, VoiceModelArch.WHISPER_BASE_EN -> {
                 val enc = findFile(dir, "encoder", ".onnx")?.absolutePath ?: error("Missing whisper encoder")
                 val dec = findFile(dir, "decoder", ".onnx")?.absolutePath ?: error("Missing whisper decoder")
-                val langHint = when (language) {
-                    VoiceLanguage.TE_IN -> "te"
-                    VoiceLanguage.EN_IN, VoiceLanguage.EN_US -> "en"
-                    VoiceLanguage.AUTO -> ""
+                val langHint = if (arch == VoiceModelArch.WHISPER_BASE_EN) {
+                    "en"
+                } else {
+                    when (language) {
+                        VoiceLanguage.TE_IN -> "te"
+                        VoiceLanguage.EN_IN, VoiceLanguage.EN_US -> "en"
+                        VoiceLanguage.AUTO -> ""
+                    }
                 }
                 val cfg = OfflineRecognizerConfig(
                     modelConfig = OfflineModelConfig(
@@ -567,40 +808,110 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         sherpaLoadedSttId = modelId
     }
 
-    private fun speakWithSystemTts(messageId: String, text: String, prefs: VoicePreferences) {
+    private fun prepareBpeHotwordsFile(tokensFile: File, extraWords: List<String>): String? = runCatching {
+        val vocab = tokensFile.readLines()
+            .mapNotNull { line -> line.substringBefore(' ').takeIf { it.isNotBlank() } }
+            .toHashSet()
+        val candidates = (DEFAULT_HOTWORDS + extraWords)
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it.length >= 3 && it.all { ch -> ch in 'A'..'Z' } }
+            .distinct()
+        val lines = candidates.mapNotNull { word ->
+            val direct = when {
+                vocab.contains("\u2581$word") -> "\u2581$word"
+                vocab.contains(word) -> word
+                else -> null
+            }
+            direct ?: greedyBpeTokenize(word, vocab)
+        }
+        if (lines.isEmpty()) return null
+        val out = File(modelManager.modelDir("silero_vad_int8").parentFile, "hotwords_active.txt")
+        out.writeText(lines.joinToString("\n"))
+        out.absolutePath
+    }.getOrNull()
+
+    private fun greedyBpeTokenize(word: String, vocab: Set<String>): String? {
+        val target = "\u2581$word"
+        val pieces = mutableListOf<String>()
+        var idx = 0
+        while (idx < target.length) {
+            var matched: String? = null
+            var end = target.length
+            while (end > idx) {
+                val sub = target.substring(idx, end)
+                if (vocab.contains(sub)) {
+                    matched = sub
+                    break
+                }
+                end--
+            }
+            if (matched == null) return null
+            pieces += matched
+            idx += matched.length
+        }
+        return pieces.joinToString(" ")
+    }
+
+    private fun speakWithSystemTts(
+        messageId: String,
+        segments: List<TtsSpeechChunk>,
+        prefs: VoicePreferences,
+        profile: PersonaVoiceProfile,
+    ) {
         _status.update { it.copy(ttsState = TtsPlaybackState.SPEAKING, speakingMessageId = messageId, errorMessage = null) }
         ensureSystemTts { tts ->
+            val hasTelugu = prefs.language == VoiceLanguage.TE_IN || segments.any { containsTeluguScript(it.text) }
             val locale = when {
-                containsTeluguScript(text) || prefs.language == VoiceLanguage.TE_IN -> Locale("te", "IN")
+                hasTelugu -> Locale.forLanguageTag("te-IN")
                 prefs.language == VoiceLanguage.EN_US -> Locale.US
-                else -> Locale("en", "IN")
+                else -> Locale.forLanguageTag("en-IN")
             }
             tts.language = locale
-            tts.setSpeechRate(prefs.speechSpeed.coerceIn(0.6f, 1.8f))
             if (prefs.selectedSystemVoiceName.isNotBlank()) {
                 tts.voices?.firstOrNull { it.name == prefs.selectedSystemVoiceName }?.let { tts.voice = it }
             }
+            val finalUttId = "$messageId-${segments.lastIndex}"
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) {
-                    _status.update { it.copy(ttsState = TtsPlaybackState.IDLE, speakingMessageId = null) }
+                    if (utteranceId == finalUttId) {
+                        _status.update { it.copy(ttsState = TtsPlaybackState.IDLE, speakingMessageId = null) }
+                        scheduleIdleRelease()
+                    }
                 }
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     _status.update { it.copy(ttsState = TtsPlaybackState.ERROR, speakingMessageId = null, errorMessage = "TTS playback error.") }
+                    scheduleIdleRelease()
                 }
             })
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, messageId)
+
+            segments.forEachIndexed { idx, seg ->
+                val rate = (prefs.speechSpeed * profile.baseSpeed * seg.rateMultiplier).coerceIn(0.6f, 1.8f)
+                val pitch = (profile.basePitch * seg.pitchMultiplier).coerceIn(0.65f, 1.45f)
+                tts.setSpeechRate(rate)
+                tts.setPitch(pitch)
+                val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                tts.speak(seg.text, queueMode, null, "$messageId-$idx")
+                if (idx < segments.lastIndex && seg.pauseAfterMs > 40L) {
+                    tts.playSilentUtterance(seg.pauseAfterMs, TextToSpeech.QUEUE_ADD, "$messageId-pause-$idx")
+                }
+            }
         }
     }
 
-    private fun speakWithSherpaTts(messageId: String, text: String, prefs: VoicePreferences) {
+    private fun speakWithSherpaTts(
+        messageId: String,
+        segments: List<TtsSpeechChunk>,
+        prefs: VoicePreferences,
+        profile: PersonaVoiceProfile,
+        arch: VoiceModelArch,
+    ) {
         ttsJob = scope.launch(Dispatchers.IO) {
-            // Mutual exclusion: never hold STT and TTS ONNX models in RAM simultaneously
             releaseNativeSttOnly()
             _status.update { it.copy(ttsState = TtsPlaybackState.SPEAKING, speakingMessageId = messageId, errorMessage = null) }
             try {
-                ensureSherpaTtsLoaded(prefs.activeTtsModelId)
+                ensureSherpaTtsLoaded(prefs.activeTtsModelId, arch)
                 val tts = sherpaTts ?: error("Sherpa TTS unavailable")
                 val sampleRate = tts.sampleRate()
                 val minBuf = AudioTrack.getMinBufferSize(
@@ -628,16 +939,32 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 activeAudioTrack = track
                 track.play()
 
-                val speed = prefs.speechSpeed.coerceIn(0.6f, 1.8f)
-                tts.generateWithCallback(text, 0, speed) { samples ->
-                    if (!isActive || _status.value.ttsState != TtsPlaybackState.SPEAKING) {
-                        0
-                    } else {
-                        val pcm = ShortArray(samples.size) { idx ->
-                            (samples[idx].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                val numSpeakers = runCatching { tts.numSpeakers() }.getOrDefault(1).coerceAtLeast(1)
+                val sid = if (arch == VoiceModelArch.KOKORO) {
+                    profile.kokoroSpeakerId.coerceIn(0, numSpeakers - 1)
+                } else {
+                    0
+                }
+
+                for ((idx, seg) in segments.withIndex()) {
+                    if (!isActive || _status.value.ttsState != TtsPlaybackState.SPEAKING) break
+                    val speed = (prefs.speechSpeed * profile.baseSpeed * seg.rateMultiplier).coerceIn(0.65f, 1.55f)
+                    tts.generateWithCallback(seg.text, sid, speed) { samples ->
+                        if (!isActive || _status.value.ttsState != TtsPlaybackState.SPEAKING) {
+                            0
+                        } else {
+                            val pcm = ShortArray(samples.size) { i ->
+                                (samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                            }
+                            track.write(pcm, 0, pcm.size)
+                            1
                         }
-                        track.write(pcm, 0, pcm.size)
-                        1
+                    }
+                    if (idx < segments.lastIndex && seg.pauseAfterMs > 0 && isActive && _status.value.ttsState == TtsPlaybackState.SPEAKING) {
+                        val silenceCount = ((sampleRate * seg.pauseAfterMs) / 1000L).toInt().coerceIn(0, sampleRate * 3)
+                        if (silenceCount > 0) {
+                            track.write(ShortArray(silenceCount), 0, silenceCount)
+                        }
                     }
                 }
                 track.stop()
@@ -660,15 +987,38 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         }
     }
 
-    private fun ensureSherpaTtsLoaded(modelId: String) {
-        if (sherpaLoadedTtsId == modelId && sherpaTts != null) return
+    private fun ensureSherpaTtsLoaded(modelId: String, arch: VoiceModelArch) {
+        if (sherpaLoadedTtsId == modelId && sherpaLoadedTtsArch == arch && sherpaTts != null) return
         releaseNativeTtsOnly()
         val dir = modelManager.modelDir(modelId)
-        val onnx = findFile(dir, ".onnx")?.absolutePath ?: error("Missing TTS .onnx in $modelId")
+        val onnx = (findFile(dir, "model.int8", ".onnx") ?: findFile(dir, ".onnx"))?.absolutePath
+            ?: error("Missing TTS .onnx in $modelId")
         val tokens = findFile(dir, "tokens.txt")?.absolutePath ?: error("Missing tokens.txt in $modelId")
         val espeakDir = dir.walkTopDown().firstOrNull { it.isDirectory && it.name == "espeak-ng-data" }?.absolutePath.orEmpty()
-        val cfg = OfflineTtsConfig(
-            model = OfflineTtsModelConfig(
+
+        val modelCfg = if (arch == VoiceModelArch.KOKORO) {
+            val voices = findFile(dir, "voices.bin")?.absolutePath ?: error("Missing voices.bin in $modelId")
+            val dictDir = dir.walkTopDown().firstOrNull { it.isDirectory && it.name == "dict" }?.absolutePath.orEmpty()
+            val lexicons = dir.walkTopDown()
+                .filter { it.isFile && it.name.startsWith("lexicon", ignoreCase = true) && it.name.endsWith(".txt") }
+                .map { it.absolutePath }
+                .sorted()
+                .joinToString(",")
+            OfflineTtsModelConfig(
+                kokoro = OfflineTtsKokoroModelConfig(
+                    model = onnx,
+                    voices = voices,
+                    tokens = tokens,
+                    dataDir = espeakDir,
+                    lexicon = lexicons,
+                    dictDir = dictDir,
+                ),
+                numThreads = 2,
+                debug = false,
+                provider = "cpu",
+            )
+        } else {
+            OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
                     model = onnx,
                     tokens = tokens,
@@ -677,10 +1027,11 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 numThreads = 2,
                 debug = false,
                 provider = "cpu",
-            ),
-        )
-        sherpaTts = OfflineTts(null, cfg)
+            )
+        }
+        sherpaTts = OfflineTts(null, OfflineTtsConfig(model = modelCfg))
         sherpaLoadedTtsId = modelId
+        sherpaLoadedTtsArch = arch
     }
 
     private fun ensureSystemTts(onReady: (TextToSpeech) -> Unit) {
@@ -717,6 +1068,11 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         }
 
     companion object {
+        private val DEFAULT_HOTWORDS = listOf(
+            "SECRET", "TOKEN", "PASSWORD", "JARVIS", "ULTRON", "FRIDAY", "EDITH",
+            "DEADPOOL", "ANDROID", "KOTLIN", "PYTHON", "SQLITE", "DOCKER", "SERVER", "API",
+        )
+
         fun sanitizeSpeechText(raw: String): String = raw
             .replace(Regex("```[\\s\\S]*?```"), " code block ")
             .replace(Regex("[#*_`>]"), " ")

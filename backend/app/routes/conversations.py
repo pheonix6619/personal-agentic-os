@@ -23,6 +23,8 @@ from ..gateway import (
     release_user_nim_turn,
     reserve_user_nim_turn,
     stream_nim_chat,
+    stream_with_background_completion,
+    trigger_turn_cancel,
 )
 from ..memory import (
     _needs_core_profile,
@@ -409,6 +411,7 @@ async def delete_conversation(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """Delete a conversation and cascade its messages."""
+    trigger_turn_cancel(user.user_id, conv_id)
     async with get_db(settings.db_path) as conn:
         cur = await conn.execute(
             "DELETE FROM conversations WHERE id = ? AND user_id = ?",
@@ -418,6 +421,25 @@ async def delete_conversation(
     if cur.rowcount == 0:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
     return {"ok": True}
+
+
+@router.post("/{conv_id}/cancel")
+async def cancel_conversation_turn(
+    conv_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Explicitly cancel any active background chat or agent turn on this conversation."""
+    async with get_db(settings.db_path) as conn:
+        async with conn.execute(
+            "SELECT id FROM conversations WHERE id = ? AND user_id = ?",
+            (conv_id, user.user_id),
+        ) as cur:
+            row = await cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    cancelled = trigger_turn_cancel(user.user_id, conv_id)
+    return {"ok": True, "cancelled": cancelled}
 
 
 @router.post("/{conv_id}/messages/stream")
@@ -779,9 +801,116 @@ async def stream_message(
             await conn.commit()
     input_prep_ms = max(1, int((time.monotonic() - req_started_at) * 1000))
 
-    async def event_stream() -> Any:
-        # Emit immediate user_message receipt + recalled memory phrases + 15s keepalives.
-        yield _format_sse(
+    mem_refs = [
+        {
+            "type": "memory",
+            "title": f"{m['category']}:{m['mem_key']}",
+            "url": "",
+            "detail": m["value_text"],
+        }
+        for m in retrieved_memories[:8]
+    ] + [
+        {
+            "type": "memory",
+            "title": f"doc:{c.source_name}#c{c.chunk_index + 1}",
+            "url": "",
+            "detail": c.content[:140],
+        }
+        for c in ctx_bundle.retrieved_chunks[:4]
+    ]
+
+    async def _on_stream_event(ev: dict[str, Any]) -> None:
+        if ev.get("event") != "done":
+            return
+        if body.persona_id:
+            _spawn_background_task(
+                apply_post_turn_evolution(
+                    settings=settings,
+                    user_id=user.user_id,
+                    persona_id=body.persona_id,
+                    user_text=prompt_text_for_memory,
+                ),
+                "post_turn_evolution",
+            )
+        if should_extract:
+            recent_ctx = "\n".join(
+                f"{h.get('role', 'user')}: {(h.get('content_text') or '')[:240]}"
+                for h in history_rows[-4:]
+            )
+            _spawn_background_task(
+                extract_and_store_memories_async(
+                    settings=settings,
+                    client=http_client,
+                    user_id=user.user_id,
+                    conversation_id=conv_id,
+                    user_text=prompt_text_for_memory,
+                    recent_context=recent_ctx,
+                ),
+                "extract_memories",
+            )
+        if current_turn_images:
+            async def _persist_image_digests() -> None:
+                try:
+                    async with get_db(settings.db_path) as dconn:
+                        async with dconn.execute(
+                            "SELECT content_text FROM messages WHERE id = ?",
+                            (assistant_msg_id,),
+                        ) as mcur:
+                            arow = await mcur.fetchone()
+                    understanding = (arow["content_text"] if arow else "") or ""
+                    if not understanding.strip():
+                        return
+                    for img_att in current_turn_images:
+                        await distill_image_to_markdown(
+                            settings=settings,
+                            user_id=user.user_id,
+                            attachment_id=img_att["id"],
+                            filename=img_att.get("filename") or "image.jpg",
+                            width=int(img_att.get("width") or 0),
+                            height=int(img_att.get("height") or 0),
+                            prompt_text=prompt_text_for_memory,
+                            model_understanding=understanding,
+                            source_conversation_id=conv_id,
+                        )
+                except Exception as digest_exc:
+                    _logger.warning("Image digest persistence failed: %s", digest_exc)
+
+            _spawn_background_task(_persist_image_digests(), "persist_image_digests")
+
+    def _build_upstream(cancel_event: asyncio.Event):
+        async def _should_abort() -> bool:
+            return cancel_event.is_set()
+
+        return stream_nim_chat(
+            settings=settings,
+            client=http_client,
+            conversation_id=conv_id,
+            requested_model=selected_model,
+            pinned_model_id=pinned_model_id,
+            assistant_message_id=assistant_msg_id,
+            history_rows=selected_history_rows,
+            attachments_by_msg=atts_by_msg,
+            system_memory_prompt=memory_system_prompt,
+            initial_references=mem_refs,
+            is_disconnected_cb=_should_abort,
+            request_started_at=req_started_at,
+            input_prep_ms=input_prep_ms,
+            user_id=user.user_id,
+            temperature=persona_temperature,
+            enable_tools=bool(body.enable_tools),
+            user_plugins=user_ext.get("plugins"),
+            user_mcp_servers=user_ext.get("mcp_servers"),
+            user_role=user.role,
+            context_stats=ctx_bundle.stats,
+        )
+
+    return stream_with_background_completion(
+        request,
+        user_id=user.user_id,
+        cancel_keys=[conv_id],
+        upstream_factory=_build_upstream,
+        heartbeat_s=settings.sse_heartbeat_interval_s,
+        initial_event=(
             "user_saved",
             {
                 "message_id": user_msg_id,
@@ -794,140 +923,8 @@ async def stream_message(
                 "retrieved_docs": len(ctx_bundle.retrieved_chunks),
                 "prompt_tree": prompt_tree_obj,
             },
-        )
-
-        mem_refs = [
-            {
-                "type": "memory",
-                "title": f"{m['category']}:{m['mem_key']}",
-                "url": "",
-                "detail": m["value_text"],
-            }
-            for m in retrieved_memories[:8]
-        ] + [
-            {
-                "type": "memory",
-                "title": f"doc:{c.source_name}#c{c.chunk_index + 1}",
-                "url": "",
-                "detail": c.content[:140],
-            }
-            for c in ctx_bundle.retrieved_chunks[:4]
-        ]
-        upstream_iter = stream_nim_chat(
-            settings=settings,
-            client=http_client,
-            conversation_id=conv_id,
-            requested_model=selected_model,
-            pinned_model_id=pinned_model_id,
-            assistant_message_id=assistant_msg_id,
-            history_rows=selected_history_rows,
-            attachments_by_msg=atts_by_msg,
-            system_memory_prompt=memory_system_prompt,
-            initial_references=mem_refs,
-            is_disconnected_cb=request.is_disconnected,
-            request_started_at=req_started_at,
-            input_prep_ms=input_prep_ms,
-            user_id=user.user_id,
-            temperature=persona_temperature,
-            enable_tools=bool(body.enable_tools),
-            user_plugins=user_ext.get("plugins"),
-            user_mcp_servers=user_ext.get("mcp_servers"),
-            user_role=user.role,
-            context_stats=ctx_bundle.stats,
-        ).__aiter__()
-
-        next_task = asyncio.create_task(upstream_iter.__anext__())
-        try:
-            while True:
-                done, _ = await asyncio.wait({next_task}, timeout=settings.sse_heartbeat_interval_s)
-                if not done:
-                    if await request.is_disconnected():
-                        next_task.cancel()
-                        break
-                    yield ": ping\n\n"
-                    continue
-
-                try:
-                    ev = next_task.result()
-                except StopAsyncIteration:
-                    break
-                yield _format_sse(ev["event"], ev["data"])
-                if ev["event"] == "done":
-                    if body.persona_id:
-                        _spawn_background_task(
-                            apply_post_turn_evolution(
-                                settings=settings,
-                                user_id=user.user_id,
-                                persona_id=body.persona_id,
-                                user_text=prompt_text_for_memory,
-                            ),
-                            "post_turn_evolution",
-                        )
-                    if should_extract:
-                        recent_ctx = "\n".join(
-                            f"{h.get('role', 'user')}: {(h.get('content_text') or '')[:240]}"
-                            for h in history_rows[-4:]
-                        )
-                        _spawn_background_task(
-                            extract_and_store_memories_async(
-                                settings=settings,
-                                client=http_client,
-                                user_id=user.user_id,
-                                conversation_id=conv_id,
-                                user_text=prompt_text_for_memory,
-                                recent_context=recent_ctx,
-                            ),
-                            "extract_memories",
-                        )
-                    if current_turn_images:
-                        async def _persist_image_digests() -> None:
-                            try:
-                                async with get_db(settings.db_path) as dconn:
-                                    async with dconn.execute(
-                                        "SELECT content_text FROM messages WHERE id = ?",
-                                        (assistant_msg_id,),
-                                    ) as mcur:
-                                        arow = await mcur.fetchone()
-                                understanding = (arow["content_text"] if arow else "") or ""
-                                if not understanding.strip():
-                                    return
-                                for img_att in current_turn_images:
-                                    await distill_image_to_markdown(
-                                        settings=settings,
-                                        user_id=user.user_id,
-                                        attachment_id=img_att["id"],
-                                        filename=img_att.get("filename") or "image.jpg",
-                                        width=int(img_att.get("width") or 0),
-                                        height=int(img_att.get("height") or 0),
-                                        prompt_text=prompt_text_for_memory,
-                                        model_understanding=understanding,
-                                        source_conversation_id=conv_id,
-                                    )
-                            except Exception as digest_exc:
-                                _logger.warning("Image digest persistence failed: %s", digest_exc)
-
-                        _spawn_background_task(_persist_image_digests(), "persist_image_digests")
-                next_task = asyncio.create_task(upstream_iter.__anext__())
-        except Exception as exc:
-            yield _format_sse(
-                "error",
-                {"code": "STREAM_INTERNAL_ERROR", "message": f"Stream interrupted: {exc}", "retryable": True},
-            )
-        finally:
-            release_user_nim_turn(user.user_id)
-            if not next_task.done():
-                next_task.cancel()
-                try:
-                    await next_task
-                except (asyncio.CancelledError, StopAsyncIteration, Exception):
-                    pass
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        ),
+        on_event=_on_stream_event,
+        on_cleanup=lambda: release_user_nim_turn(user.user_id),
+        error_event_code="STREAM_INTERNAL_ERROR",
     )

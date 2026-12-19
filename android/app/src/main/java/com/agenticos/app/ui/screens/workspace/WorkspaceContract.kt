@@ -13,7 +13,6 @@ import com.agenticos.app.domain.model.MemoryEntry
 import com.agenticos.app.domain.model.ModelAlternative
 import com.agenticos.app.domain.model.ModelEntry
 import com.agenticos.app.domain.model.PendingApproval
-import com.agenticos.app.domain.model.PromptTree
 import com.agenticos.app.domain.model.RequestLifecycleState
 import com.agenticos.app.domain.model.SlidesVisualizerBlock
 import com.agenticos.app.domain.model.SourceReference
@@ -67,7 +66,6 @@ data class WorkspaceUiState(
     val editingDraftText: String = "",
     val showAttachmentSheet: Boolean = false,
     val activeSourcesSheet: List<SourceReference>? = null,
-    val activePromptTreeSheet: PromptTree? = null,
     val pendingImages: List<AttachmentItem> = emptyList(),
     val isUploadingImage: Boolean = false,
     val requestLifecycle: RequestLifecycleState = RequestLifecycleState.IDLE,
@@ -121,8 +119,6 @@ sealed interface WorkspaceUiEvent {
     data class SelectBranch(val branchMessageId: String) : WorkspaceUiEvent
     data class OpenSourcesSheet(val references: List<SourceReference>) : WorkspaceUiEvent
     data object CloseSourcesSheet : WorkspaceUiEvent
-    data class OpenPromptTreeSheet(val tree: PromptTree) : WorkspaceUiEvent
-    data object ClosePromptTreeSheet : WorkspaceUiEvent
     data class AttachImages(val uris: List<Uri>) : WorkspaceUiEvent
     data class RemovePendingImage(val attachmentId: String) : WorkspaceUiEvent
     data object SendPrompt : WorkspaceUiEvent
@@ -168,6 +164,7 @@ sealed interface WorkspaceUiEvent {
     data class SaveOnboardingApiKey(val apiKey: String) : WorkspaceUiEvent
     data object CompleteTutorial : WorkspaceUiEvent
     data object CycleTheme : WorkspaceUiEvent
+    data object AppResumed : WorkspaceUiEvent
     data object StartVoiceInput : WorkspaceUiEvent
     data object StopVoiceInput : WorkspaceUiEvent
     data object CancelVoiceInput : WorkspaceUiEvent

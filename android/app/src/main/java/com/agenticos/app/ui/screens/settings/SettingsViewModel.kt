@@ -6,6 +6,8 @@ import com.agenticos.app.BuildConfig
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.AssistantPersonality
 import com.agenticos.app.domain.model.DeclarativePluginInstall
+import com.agenticos.app.domain.model.DevicePluginActionRequest
+import com.agenticos.app.domain.model.DevicePluginId
 import com.agenticos.app.domain.model.McpServerConfig
 import com.agenticos.app.domain.model.PluginConfig
 import com.agenticos.app.domain.model.UserExtensions
@@ -13,6 +15,7 @@ import com.agenticos.app.domain.model.VoiceModelItem
 import com.agenticos.app.domain.model.VoiceModelKind
 import com.agenticos.app.domain.model.VoicePreferences
 import com.agenticos.app.domain.usecase.CheckServerHealthUseCase
+import com.agenticos.app.domain.usecase.DevicePluginUseCase
 import com.agenticos.app.domain.usecase.ManageProfileSecurityUseCase
 import com.agenticos.app.domain.usecase.PersonalityManagerUseCase
 import com.agenticos.app.domain.usecase.PreferencesAndExtensionsUseCase
@@ -37,6 +40,7 @@ class SettingsViewModel @Inject constructor(
     private val prefsAndExtensions: PreferencesAndExtensionsUseCase,
     private val personalityManager: PersonalityManagerUseCase,
     private val voiceAssistant: VoiceAssistantUseCase,
+    private val devicePlugin: DevicePluginUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
@@ -107,6 +111,14 @@ class SettingsViewModel @Inject constructor(
             is SettingsUiEvent.SelectVoiceLanguage -> updateVoicePrefs { it.copy(language = event.language) }
             is SettingsUiEvent.SetSpeechSpeed -> updateVoicePrefs { it.copy(speechSpeed = event.speed.coerceIn(0.75f, 1.5f)) }
             is SettingsUiEvent.ToggleAutoSpeak -> updateVoicePrefs { it.copy(autoSpeakReplies = event.enabled) }
+            is SettingsUiEvent.TogglePreferOfflineSystemStt -> updateVoicePrefs { it.copy(preferOfflineSystemStt = event.enabled) }
+            is SettingsUiEvent.UpdatePersonaVoiceProfile -> updateVoicePrefs { prefs ->
+                prefs.copy(personaVoiceOverrides = prefs.personaVoiceOverrides + (event.personalityId to event.profile))
+            }
+            is SettingsUiEvent.ResetPersonaVoiceProfile -> updateVoicePrefs { prefs ->
+                prefs.copy(personaVoiceOverrides = prefs.personaVoiceOverrides - event.personalityId)
+            }
+            is SettingsUiEvent.RunDeviceToolAction -> runDeviceTool(event.request)
             is SettingsUiEvent.SelectSystemVoice -> updateVoicePrefs { it.copy(selectedSystemVoiceName = event.voiceName) }
             is SettingsUiEvent.SelectActiveVoiceModel -> updateVoicePrefs { prefs ->
                 when (event.kind) {
@@ -558,6 +570,20 @@ class SettingsViewModel @Inject constructor(
     private fun updateVoicePrefs(transform: (VoicePreferences) -> VoicePreferences) {
         viewModelScope.launch {
             prefsAndExtensions.updateVoicePreferences(transform)
+        }
+    }
+
+    private fun runDeviceTool(request: DevicePluginActionRequest) {
+        val result = devicePlugin.execute(request)
+        if (result.success) {
+            _state.update {
+                it.copy(
+                    statusMessage = if (request.pluginId == DevicePluginId.DEVICE_INFO) result.message else result.message,
+                    errorMessage = null,
+                )
+            }
+        } else {
+            _state.update { it.copy(errorMessage = result.message) }
         }
     }
 

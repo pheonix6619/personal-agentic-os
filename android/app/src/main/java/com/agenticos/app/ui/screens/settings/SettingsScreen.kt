@@ -77,6 +77,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agenticos.app.BuildConfig
 import com.agenticos.app.R
 import com.agenticos.app.domain.model.AccentPreset
+import com.agenticos.app.domain.model.DevicePluginActionRequest
+import com.agenticos.app.domain.model.DevicePluginId
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.model.VoiceModelInstallState
 import com.agenticos.app.ui.components.AosDestructiveConfirmDialog
@@ -537,6 +539,53 @@ fun SettingsScreen(
                                     Text("Install v${rel.versionName}")
                                 }
                             }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Text("Background Activity & Device Tools", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "Allow unrestricted background battery so Android/MIUI does not freeze active chat streams when switching apps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onEvent(
+                                    SettingsUiEvent.RunDeviceToolAction(
+                                        DevicePluginActionRequest(
+                                            pluginId = DevicePluginId.APP_LAUNCHER,
+                                            title = "Battery optimization settings",
+                                            target = "settings:battery",
+                                        )
+                                    )
+                                )
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Battery Settings", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onEvent(
+                                    SettingsUiEvent.RunDeviceToolAction(
+                                        DevicePluginActionRequest(
+                                            pluginId = DevicePluginId.DEVICE_INFO,
+                                            title = "Read Device Info",
+                                        )
+                                    )
+                                )
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Device Info", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 

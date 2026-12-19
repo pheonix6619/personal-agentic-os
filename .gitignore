@@ -35,6 +35,7 @@ Agent_Ecosystem_COMPLETE_Backup/
 
 # Android Gradle local/build outputs
 android/.gradle/
+android/.kotlin/
 android/local.properties
 android/keystore.properties
 *.jks

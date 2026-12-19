@@ -2,10 +2,11 @@ package com.agenticos.app.ui.screens.workspace
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
@@ -40,25 +41,19 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SettingsVoice
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -76,6 +71,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,7 +83,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -97,6 +92,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.agenticos.app.R
@@ -123,7 +121,6 @@ import com.agenticos.app.ui.components.FullscreenTableDialog
 import com.agenticos.app.ui.components.FullscreenVisualizerDialog
 import com.agenticos.app.ui.components.KernelMarkIcon
 import com.agenticos.app.ui.components.OnboardingTutorialDialog
-import com.agenticos.app.ui.components.PromptTreeSheet
 import com.agenticos.app.ui.components.rememberReducedMotion
 import com.agenticos.app.ui.components.triggerAosHaptic
 import com.agenticos.app.ui.screens.sheets.FilesBottomSheet
@@ -150,6 +147,17 @@ fun WorkspaceRoute(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onEvent(WorkspaceUiEvent.AppResumed)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(sharedText, sharedImages) {
         if (!sharedText.isNullOrBlank()) {
@@ -247,19 +255,6 @@ fun WorkspaceScreen(
             onEvent(WorkspaceUiEvent.StartVoiceInput)
         } else {
             onEvent(WorkspaceUiEvent.RecordAudioPermissionDenied)
-        }
-    }
-
-    var pendingNotificationAction by remember { mutableStateOf<DevicePluginActionRequest?>(null) }
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val pending = pendingNotificationAction
-        pendingNotificationAction = null
-        if (granted && pending != null) {
-            onEvent(WorkspaceUiEvent.RunDevicePlugin(pending))
-        } else if (!granted) {
-            scope.launch { snackbarHostState.showSnackbar("Notification permission denied.") }
         }
     }
 
@@ -482,97 +477,6 @@ fun WorkspaceScreen(
                             iconColor = semantic.signal,
                         ),
                     )
-
-                    var showDeviceMenu by remember { mutableStateOf(false) }
-                    Box {
-                        FilterChip(
-                            selected = showDeviceMenu,
-                            onClick = { showDeviceMenu = true },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Outlined.Devices,
-                                    contentDescription = null,
-                                    tint = semantic.telemetrySky,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.device_tools_chip),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                labelColor = MaterialTheme.colorScheme.onSurface,
-                                iconColor = semantic.telemetrySky,
-                            ),
-                        )
-                        DropdownMenu(
-                            expanded = showDeviceMenu,
-                            onDismissRequest = { showDeviceMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Insert Device Info") },
-                                leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null) },
-                                onClick = {
-                                    showDeviceMenu = false
-                                    onEvent(
-                                        WorkspaceUiEvent.RunDevicePlugin(
-                                            DevicePluginActionRequest(
-                                                pluginId = DevicePluginId.DEVICE_INFO,
-                                                title = "Read Device Info",
-                                            )
-                                        )
-                                    )
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Post Local Reminder") },
-                                leadingIcon = { Icon(Icons.Outlined.NotificationsActive, contentDescription = null) },
-                                onClick = {
-                                    showDeviceMenu = false
-                                    val req = DevicePluginActionRequest(
-                                        pluginId = DevicePluginId.LOCAL_NOTIFICATIONS,
-                                        title = "Buddy Reminder",
-                                        detail = state.promptText.trim().ifBlank { "Scheduled check-in from Buddy" },
-                                    )
-                                    if (Build.VERSION.SDK_INT >= 33 &&
-                                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        pendingNotificationAction = req
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        onEvent(WorkspaceUiEvent.RunDevicePlugin(req))
-                                    }
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Android TTS Settings") },
-                                leadingIcon = { Icon(Icons.Outlined.SettingsVoice, contentDescription = null) },
-                                onClick = {
-                                    showDeviceMenu = false
-                                    onEvent(
-                                        WorkspaceUiEvent.RunDevicePlugin(
-                                            DevicePluginActionRequest(
-                                                pluginId = DevicePluginId.APP_LAUNCHER,
-                                                title = "Open Android TTS settings",
-                                                target = "settings:voice",
-                                            )
-                                        )
-                                    )
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Voice & Plugins Hub") },
-                                leadingIcon = { Icon(Icons.Outlined.SettingsVoice, contentDescription = null) },
-                                onClick = {
-                                    showDeviceMenu = false
-                                    onEvent(WorkspaceUiEvent.NavigateToSettings)
-                                },
-                            )
-                        }
-                    }
                 }
 
                 AosErrorBanner(
@@ -758,13 +662,6 @@ fun WorkspaceScreen(
             onDismiss = { onEvent(WorkspaceUiEvent.CloseSourcesSheet) },
         )
     }
-
-    state.activePromptTreeSheet?.let { tree ->
-        PromptTreeSheet(
-            tree = tree,
-            onDismiss = { onEvent(WorkspaceUiEvent.ClosePromptTreeSheet) },
-        )
-    }
 }
 
 @Composable
@@ -873,7 +770,6 @@ private fun MessageRow(
     reducedMotion: Boolean,
     onEvent: (WorkspaceUiEvent) -> Unit,
 ) {
-    val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val view = LocalView.current
 
@@ -1000,7 +896,8 @@ private fun MessageRow(
                         onCopy = {
                             view.triggerAosHaptic(hapticsEnabled)
                             runCatching {
-                                clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("prompt", message.contentText))
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("prompt", message.contentText))
                             }.onFailure {
                                 Toast.makeText(context, "Clipboard unavailable", Toast.LENGTH_SHORT).show()
                             }.isSuccess
@@ -1155,7 +1052,8 @@ private fun MessageRow(
                             onCopy = {
                                 view.triggerAosHaptic(hapticsEnabled)
                                 runCatching {
-                                    clipboard.nativeClipboard.setPrimaryClip(ClipData.newPlainText("reply", message.contentText))
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("reply", message.contentText))
                                 }.onFailure {
                                     Toast.makeText(context, "Clipboard unavailable", Toast.LENGTH_SHORT).show()
                                 }.isSuccess
@@ -1166,7 +1064,7 @@ private fun MessageRow(
                             modifier = Modifier.defaultMinSize(minHeight = 36.dp),
                         ) {
                             Icon(
-                                imageVector = if (isSpeakingThis) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
+                                imageVector = if (isSpeakingThis) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
                                 contentDescription = stringResource(if (isSpeakingThis) R.string.action_stop_speaking else R.string.action_speak),
                                 modifier = Modifier.size(14.dp),
                             )
@@ -1192,15 +1090,6 @@ private fun MessageRow(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(" ${stringResource(R.string.action_share_reply)}")
-                        }
-                    }
-                    message.promptTree?.let { tree ->
-                        TextButton(
-                            onClick = { onEvent(WorkspaceUiEvent.OpenPromptTreeSheet(tree)) },
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp),
-                        ) {
-                            Icon(Icons.Outlined.AccountTree, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Text(" Tree")
                         }
                     }
                 }

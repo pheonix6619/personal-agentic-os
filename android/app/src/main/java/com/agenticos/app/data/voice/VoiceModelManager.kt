@@ -1,6 +1,7 @@
 package com.agenticos.app.data.voice
 
 import android.content.Context
+import com.agenticos.app.data.sync.ActiveTurnForegroundService
 import com.agenticos.app.domain.model.VoiceModelCatalog
 import com.agenticos.app.domain.model.VoiceModelInstallState
 import com.agenticos.app.domain.model.VoiceModelItem
@@ -70,6 +71,7 @@ class VoiceModelManager @Inject constructor(
         if (activeDownloads[modelId]?.isActive == true) return@coroutineScope
 
         val job = launch(Dispatchers.IO) {
+            ActiveTurnForegroundService.acquire(context, "Downloading ${spec.name}…")
             updateItem(modelId) {
                 it.copy(installState = VoiceModelInstallState.DOWNLOADING, progress = 0.02f, errorMessage = null)
             }
@@ -125,6 +127,7 @@ class VoiceModelManager @Inject constructor(
                     )
                 }
             } finally {
+                ActiveTurnForegroundService.release(context)
                 activeDownloads.remove(modelId)
             }
         }

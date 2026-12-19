@@ -95,4 +95,8 @@ class StreamConversationTurnUseCase @Inject constructor(
         approvalToken = approvalToken,
         approve = approve,
     )
+
+    suspend fun cancelTurn(conversationId: String) {
+        runCatching { chatRepository.cancelActiveTurn(conversationId) }
+    }
 }

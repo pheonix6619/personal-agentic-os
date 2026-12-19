@@ -5,10 +5,12 @@ import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
 import com.agenticos.app.domain.model.AssistantPersonality
 import com.agenticos.app.domain.model.DeclarativePluginInstall
+import com.agenticos.app.domain.model.DevicePluginActionRequest
 import com.agenticos.app.domain.model.LocalPersonalityConfig
 import com.agenticos.app.domain.model.McpDiscoveryResult
 import com.agenticos.app.domain.model.McpServerConfig
 import com.agenticos.app.domain.model.OtaReleaseInfo
+import com.agenticos.app.domain.model.PersonaVoiceProfile
 import com.agenticos.app.domain.model.PluginConfig
 import com.agenticos.app.domain.model.ResponseStylePreferences
 import com.agenticos.app.domain.model.ThemeMode
@@ -130,6 +132,10 @@ sealed interface SettingsUiEvent {
     data class SelectVoiceLanguage(val language: VoiceLanguage) : SettingsUiEvent
     data class SetSpeechSpeed(val speed: Float) : SettingsUiEvent
     data class ToggleAutoSpeak(val enabled: Boolean) : SettingsUiEvent
+    data class TogglePreferOfflineSystemStt(val enabled: Boolean) : SettingsUiEvent
+    data class UpdatePersonaVoiceProfile(val personalityId: String, val profile: PersonaVoiceProfile) : SettingsUiEvent
+    data class ResetPersonaVoiceProfile(val personalityId: String) : SettingsUiEvent
+    data class RunDeviceToolAction(val request: DevicePluginActionRequest) : SettingsUiEvent
     data class SelectSystemVoice(val voiceName: String) : SettingsUiEvent
     data class SelectActiveVoiceModel(val modelId: String, val kind: VoiceModelKind) : SettingsUiEvent
     data class DownloadVoiceModel(val modelId: String) : SettingsUiEvent

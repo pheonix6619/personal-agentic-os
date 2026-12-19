@@ -86,6 +86,7 @@ interface ChatRepository {
         approvalToken: String,
         approve: Boolean,
     ): Flow<SseStreamEvent>
+    suspend fun cancelActiveTurn(conversationId: String)
 }
 
 interface ModelRepository {

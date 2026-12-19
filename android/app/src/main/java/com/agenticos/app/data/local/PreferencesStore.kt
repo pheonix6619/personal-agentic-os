@@ -11,11 +11,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.agenticos.app.domain.model.AccentPreset
 import com.agenticos.app.domain.model.AppPreferences
+import com.agenticos.app.domain.model.PersonaVoiceProfile
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.model.UserProfile
 import com.agenticos.app.domain.model.VoiceEngineType
 import com.agenticos.app.domain.model.VoiceLanguage
 import com.agenticos.app.domain.model.VoicePreferences
+import org.json.JSONObject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -59,9 +61,11 @@ class PreferencesStore @Inject constructor(
         val voiceLanguage = stringPreferencesKey("voice_language_v2")
         val voiceSpeed = floatPreferencesKey("voice_speed_v2")
         val voiceAutoSpeak = booleanPreferencesKey("voice_auto_speak_v2")
+        val voicePreferOfflineSystemStt = booleanPreferencesKey("voice_prefer_offline_sys_stt_v2")
         val voiceSystemName = stringPreferencesKey("voice_system_name_v2")
         val voiceSttModelId = stringPreferencesKey("voice_stt_model_id_v2")
         val voiceTtsModelId = stringPreferencesKey("voice_tts_model_id_v2")
+        val voicePersonaProfilesJson = stringPreferencesKey("voice_persona_profiles_v2")
     }
 
     val defaultServerUrl = BuildConfig.DEFAULT_SERVER_URL
@@ -212,45 +216,73 @@ class PreferencesStore @Inject constructor(
     }
 
     fun observeVoicePreferences(): Flow<VoicePreferences> = context.aosDataStore.data.map { prefs ->
-        VoicePreferences(
-            sttEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceSttEngine].orEmpty()) }
-                .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
-            ttsEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceTtsEngine].orEmpty()) }
-                .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
-            language = runCatching { VoiceLanguage.valueOf(prefs[Keys.voiceLanguage].orEmpty()) }
-                .getOrDefault(VoiceLanguage.EN_IN),
-            speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.0f).coerceIn(0.75f, 1.5f),
-            autoSpeakReplies = prefs[Keys.voiceAutoSpeak] ?: false,
-            selectedSystemVoiceName = prefs[Keys.voiceSystemName].orEmpty(),
-            activeSttModelId = prefs[Keys.voiceSttModelId]?.takeIf { it.isNotBlank() } ?: "zipformer_en_in_int8",
-            activeTtsModelId = prefs[Keys.voiceTtsModelId]?.takeIf { it.isNotBlank() } ?: "piper_en_us_lessac_int8",
-        )
+        parseVoicePreferences(prefs)
     }
 
     suspend fun updateVoicePreferences(transform: (VoicePreferences) -> VoicePreferences) {
         context.aosDataStore.edit { prefs ->
-            val current = VoicePreferences(
-                sttEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceSttEngine].orEmpty()) }
-                    .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
-                ttsEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceTtsEngine].orEmpty()) }
-                    .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
-                language = runCatching { VoiceLanguage.valueOf(prefs[Keys.voiceLanguage].orEmpty()) }
-                    .getOrDefault(VoiceLanguage.EN_IN),
-                speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.0f).coerceIn(0.75f, 1.5f),
-                autoSpeakReplies = prefs[Keys.voiceAutoSpeak] ?: false,
-                selectedSystemVoiceName = prefs[Keys.voiceSystemName].orEmpty(),
-                activeSttModelId = prefs[Keys.voiceSttModelId]?.takeIf { it.isNotBlank() } ?: "zipformer_en_in_int8",
-                activeTtsModelId = prefs[Keys.voiceTtsModelId]?.takeIf { it.isNotBlank() } ?: "piper_en_us_lessac_int8",
-            )
+            val current = parseVoicePreferences(prefs)
             val updated = transform(current)
             prefs[Keys.voiceSttEngine] = updated.sttEngine.name
             prefs[Keys.voiceTtsEngine] = updated.ttsEngine.name
             prefs[Keys.voiceLanguage] = updated.language.name
             prefs[Keys.voiceSpeed] = updated.speechSpeed.coerceIn(0.75f, 1.5f)
             prefs[Keys.voiceAutoSpeak] = updated.autoSpeakReplies
+            prefs[Keys.voicePreferOfflineSystemStt] = updated.preferOfflineSystemStt
             prefs[Keys.voiceSystemName] = updated.selectedSystemVoiceName
             prefs[Keys.voiceSttModelId] = updated.activeSttModelId
             prefs[Keys.voiceTtsModelId] = updated.activeTtsModelId
+            prefs[Keys.voicePersonaProfilesJson] = encodePersonaVoiceMap(updated.personaVoiceOverrides)
         }
+    }
+
+    private fun parseVoicePreferences(prefs: Preferences): VoicePreferences = VoicePreferences(
+        sttEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceSttEngine].orEmpty()) }
+            .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+        ttsEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceTtsEngine].orEmpty()) }
+            .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+        language = runCatching { VoiceLanguage.valueOf(prefs[Keys.voiceLanguage].orEmpty()) }
+            .getOrDefault(VoiceLanguage.EN_IN),
+        speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.0f).coerceIn(0.75f, 1.5f),
+        autoSpeakReplies = prefs[Keys.voiceAutoSpeak] ?: false,
+        preferOfflineSystemStt = prefs[Keys.voicePreferOfflineSystemStt] ?: false,
+        selectedSystemVoiceName = prefs[Keys.voiceSystemName].orEmpty(),
+        activeSttModelId = prefs[Keys.voiceSttModelId]?.takeIf { it.isNotBlank() } ?: "zipformer_en_2023_int8",
+        activeTtsModelId = prefs[Keys.voiceTtsModelId]?.takeIf { it.isNotBlank() } ?: "kokoro_multi_lang_int8",
+        personaVoiceOverrides = decodePersonaVoiceMap(prefs[Keys.voicePersonaProfilesJson].orEmpty()),
+    )
+
+    private fun encodePersonaVoiceMap(map: Map<String, PersonaVoiceProfile>): String {
+        val root = JSONObject()
+        map.forEach { (id, prof) ->
+            root.put(
+                id,
+                JSONObject().apply {
+                    put("sid", prof.kokoroSpeakerId)
+                    put("speed", prof.baseSpeed.toDouble())
+                    put("pitch", prof.basePitch.toDouble())
+                    put("pause", prof.pauseMultiplier.toDouble())
+                }
+            )
+        }
+        return root.toString()
+    }
+
+    private fun decodePersonaVoiceMap(raw: String): Map<String, PersonaVoiceProfile> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = mutableMapOf<String, PersonaVoiceProfile>()
+            for (key in root.keys()) {
+                val obj = root.optJSONObject(key) ?: continue
+                result[key] = PersonaVoiceProfile(
+                    kokoroSpeakerId = obj.optInt("sid", 26),
+                    baseSpeed = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                    basePitch = obj.optDouble("pitch", 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                    pauseMultiplier = obj.optDouble("pause", 1.0).toFloat().coerceIn(0.6f, 2.0f),
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
     }
 }

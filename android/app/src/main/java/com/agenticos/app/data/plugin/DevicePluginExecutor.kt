@@ -109,6 +109,8 @@ class DevicePluginExecutor @Inject constructor(
                 target.equals("settings:voice", ignoreCase = true) ||
                     target.equals("settings:tts", ignoreCase = true) ->
                     Intent("com.android.settings.TTS_SETTINGS")
+                target.equals("settings:battery", ignoreCase = true) ->
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 target.equals("settings:app", ignoreCase = true) ->
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
                 target.startsWith("https://", ignoreCase = true) || target.startsWith("http://", ignoreCase = true) ->

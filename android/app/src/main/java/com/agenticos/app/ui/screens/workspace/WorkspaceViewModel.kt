@@ -18,6 +18,7 @@ import com.agenticos.app.domain.model.ResponseTiming
 import com.agenticos.app.domain.model.SseStreamEvent
 import com.agenticos.app.domain.model.ThemeMode
 import com.agenticos.app.domain.model.TtsPlaybackState
+import com.agenticos.app.domain.usecase.BackgroundTurnUseCase
 import com.agenticos.app.domain.usecase.ConversationCatalogUseCase
 import com.agenticos.app.domain.usecase.DevicePluginUseCase
 import com.agenticos.app.domain.usecase.FilesVaultUseCase
@@ -62,6 +63,7 @@ class WorkspaceViewModel @Inject constructor(
     private val personalityManager: PersonalityManagerUseCase,
     private val voiceAssistant: VoiceAssistantUseCase,
     private val devicePlugin: DevicePluginUseCase,
+    private val backgroundTurn: BackgroundTurnUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(WorkspaceUiState())
@@ -74,7 +76,9 @@ class WorkspaceViewModel @Inject constructor(
     private var messageObserverJob: Job? = null
     private var periodicPingJob: Job? = null
     private var initialPrefsLoaded = false
-    private val timingsByMessageId = mutableMapOf<String, ResponseTiming>()
+    private val timingsByMessageId = object : LinkedHashMap<String, ResponseTiming>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResponseTiming>?): Boolean = size > 48
+    }
 
     init {
         observePreferences()
@@ -137,8 +141,6 @@ class WorkspaceViewModel @Inject constructor(
             is WorkspaceUiEvent.SelectBranch -> selectConversationBranch(event.branchMessageId)
             is WorkspaceUiEvent.OpenSourcesSheet -> _state.update { it.copy(activeSourcesSheet = event.references) }
             WorkspaceUiEvent.CloseSourcesSheet -> _state.update { it.copy(activeSourcesSheet = null) }
-            is WorkspaceUiEvent.OpenPromptTreeSheet -> _state.update { it.copy(activePromptTreeSheet = event.tree) }
-            WorkspaceUiEvent.ClosePromptTreeSheet -> _state.update { it.copy(activePromptTreeSheet = null) }
             is WorkspaceUiEvent.AttachImages -> uploadImages(event.uris)
             is WorkspaceUiEvent.RemovePendingImage -> _state.update { st ->
                 st.copy(pendingImages = st.pendingImages.filterNot { it.id == event.attachmentId })
@@ -208,6 +210,7 @@ class WorkspaceViewModel @Inject constructor(
             is WorkspaceUiEvent.SaveOnboardingApiKey -> saveOnboardingApiKey(event.apiKey)
             WorkspaceUiEvent.CompleteTutorial -> completeTutorial()
             WorkspaceUiEvent.CycleTheme -> cycleTheme()
+            WorkspaceUiEvent.AppResumed -> syncActiveConversationOnResume()
             WorkspaceUiEvent.StartVoiceInput -> startVoiceListening()
             WorkspaceUiEvent.StopVoiceInput -> stopVoiceListening()
             WorkspaceUiEvent.CancelVoiceInput -> voiceAssistant.cancelListening()
@@ -839,6 +842,7 @@ class WorkspaceViewModel @Inject constructor(
         streamJob?.cancel()
         val clientStartMs = SystemClock.elapsedRealtime()
         streamJob = viewModelScope.launch {
+            backgroundTurn.acquire("Finishing response in background…")
             try {
                 flow.collect { ev ->
                     if (_state.value.activeRequestId != requestId) return@collect
@@ -1026,8 +1030,9 @@ class WorkspaceViewModel @Inject constructor(
                             refreshFiles()
                             val completedText = _state.value.messages.firstOrNull { it.id == targetAssistantId }?.contentText.orEmpty()
                             val voicePrefs = _state.value.voicePrefs
+                            val activePersonaId = _state.value.personalityConfig.activePersonalityId
                             if (voicePrefs.autoSpeakReplies && completedText.isNotBlank()) {
-                                voiceAssistant.speak(targetAssistantId, completedText, voicePrefs)
+                                voiceAssistant.speak(targetAssistantId, completedText, voicePrefs, activePersonaId)
                             }
                             runCatching { conversationCatalog.loadMessages(conversationId) }.onSuccess { (conv, synced) ->
                                 // Guard against racing with a newly launched request on the same conversation.
@@ -1082,6 +1087,7 @@ class WorkspaceViewModel @Inject constructor(
                     onFailure?.invoke()
                 }
             } finally {
+                backgroundTurn.release()
                 // Guarantee loading state NEVER remains stuck on the finished/closed request
                 if (_state.value.activeRequestId == requestId) {
                     _state.update { st ->
@@ -1110,8 +1116,12 @@ class WorkspaceViewModel @Inject constructor(
     }
 
     private fun stopStreaming() {
+        val convId = _state.value.activeConversation?.id
         streamJob?.cancel()
         streamJob = null
+        if (!convId.isNullOrBlank()) {
+            viewModelScope.launch { streamTurn.cancelTurn(convId) }
+        }
         _state.update { st ->
             val lastAsst = st.messages.lastOrNull { it.role == "assistant" }?.id
             st.copy(
@@ -1420,11 +1430,46 @@ class WorkspaceViewModel @Inject constructor(
     }
 
     private fun startVoiceListening() {
-        voiceAssistant.startListening(_state.value.voicePrefs, ::appendTranscriptToPrompt)
+        val personaWords = _state.value.personalityConfig.personalities
+            .flatMap { it.name.split(Regex("[^A-Za-z]+")) }
+            .filter { it.length >= 3 }
+        voiceAssistant.startListening(_state.value.voicePrefs, personaWords, ::appendTranscriptToPrompt)
     }
 
     private fun stopVoiceListening() {
         voiceAssistant.stopListening(::appendTranscriptToPrompt)
+    }
+
+    private fun syncActiveConversationOnResume() {
+        val st = _state.value
+        val convId = st.activeConversation?.id ?: return
+        val needsSync = st.isStreaming ||
+            st.lastRetryMessageId != null ||
+            st.messages.any { it.status == "streaming" || it.status == "failed" }
+        if (!needsSync) return
+        viewModelScope.launch {
+            runCatching { conversationCatalog.loadMessages(convId) }.onSuccess { (conv, synced) ->
+                val latestAsst = synced.lastOrNull { it.role == "assistant" }
+                if (latestAsst != null && latestAsst.status == "completed") {
+                    streamJob?.cancel()
+                    streamJob = null
+                    _state.update { cur ->
+                        cur.copy(
+                            activeConversation = conv,
+                            messages = synced,
+                            activeRequestId = null,
+                            activeRequestMode = null,
+                            requestLifecycle = RequestLifecycleState.COMPLETED,
+                            isStreaming = false,
+                            activeToolName = null,
+                            errorPopupMessage = null,
+                            lastRetryMessageId = null,
+                        )
+                    }
+                    refreshFiles()
+                }
+            }
+        }
     }
 
     private fun speakOrToggleMessage(messageId: String, text: String) {
@@ -1432,7 +1477,8 @@ class WorkspaceViewModel @Inject constructor(
         if (status.ttsState == TtsPlaybackState.SPEAKING && status.speakingMessageId == messageId) {
             voiceAssistant.stopSpeaking()
         } else {
-            voiceAssistant.speak(messageId, text, _state.value.voicePrefs)
+            val activePersonaId = _state.value.personalityConfig.activePersonalityId
+            voiceAssistant.speak(messageId, text, _state.value.voicePrefs, activePersonaId)
         }
     }
 

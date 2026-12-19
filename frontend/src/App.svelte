@@ -8,7 +8,6 @@
   import ComposerDock from './lib/components/ComposerDock.svelte';
   import ExtensionsModal from './lib/components/ExtensionsModal.svelte';
   import PersonasModal from './lib/components/PersonasModal.svelte';
-  import PromptTreeModal from './lib/components/PromptTreeModal.svelte';
   import SourcesModal from './lib/components/SourcesModal.svelte';
   import { createSpeechRecognizer, isWebSttSupported, isWebTtsSupported, speakText, stopSpeaking } from './lib/voice.js';
 
@@ -69,7 +68,6 @@
   let toolsEnabled = $state(true);
   let attachMenuOpen = $state(false);
   let sourcesModalItems = $state(null);
-  let promptTreeModal = $state(null);
   let personasModalOpen = $state(false);
   let personas = $state([]);
   let evolutionLog = $state([]);
@@ -243,7 +241,6 @@
         else if (extensionsModalOpen) extensionsModalOpen = false;
         else if (personasModalOpen) personasModalOpen = false;
         else if (sourcesModalItems) sourcesModalItems = null;
-        else if (promptTreeModal) promptTreeModal = null;
         else if (attachMenuOpen) attachMenuOpen = false;
         else if (editingMessageId) cancelEditingMessage();
         else if (modelsModalOpen) modelsModalOpen = false;
@@ -2878,15 +2875,6 @@
                             <span class="text-[var(--aos-warn)]">partial saved</span>
                           {/if}
                         </div>
-                        {#if msg.prompt_tree}
-                          <button
-                            type="button"
-                            onclick={() => (promptTreeModal = msg.prompt_tree)}
-                            class="inline-flex items-center gap-1 rounded-full border aos-border aos-elevated px-2 py-0.5 text-[10px] font-sans font-medium text-[var(--aos-accent)] hover:border-[var(--aos-accent)] transition-colors"
-                          >
-                            <span>Tree</span>
-                          </button>
-                        {/if}
                       </div>
                     {/if}
 
@@ -3285,7 +3273,6 @@
   {/if}
 
   <SourcesModal items={sourcesModalItems} onClose={() => (sourcesModalItems = null)} />
-  <PromptTreeModal tree={promptTreeModal} onClose={() => (promptTreeModal = null)} />
   <PersonasModal
     open={personasModalOpen}
     {personas}

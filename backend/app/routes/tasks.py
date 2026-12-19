@@ -19,6 +19,8 @@ from ..gateway import (
     quota_exceeded_response,
     release_user_nim_turn,
     reserve_user_nim_turn,
+    stream_with_background_completion,
+    trigger_turn_cancel,
 )
 from ..mcp_client import collect_user_mcp_tools
 from ..policy import TIER_CONFIRM, resolve_approval_request
@@ -71,57 +73,51 @@ async def _stream_agent_generator(
 ) -> StreamingResponse:
     http_client = request.app.state.http_client
 
-    async def event_stream() -> Any:
-        yield _format_sse("task_started", {"task_id": task_id, "conversation_id": conv_id})
-        upstream_iter = run_agent_task(
+    def _build_upstream(cancel_event: asyncio.Event):
+        async def _should_abort() -> bool:
+            return cancel_event.is_set()
+
+        return run_agent_task(
             settings=settings,
             http_client=http_client,
             task_id=task_id,
             user_id=user_id,
             conversation_id=conv_id,
-            is_disconnected_cb=request.is_disconnected,
+            is_disconnected_cb=_should_abort,
             persona_id=persona_id,
             personality_name=personality_name,
             personality_instructions=personality_instructions,
             custom_instructions=custom_instructions,
             enable_tools=enable_tools,
             enable_thinking=enable_thinking,
-        ).__aiter__()
-        next_task = asyncio.create_task(upstream_iter.__anext__())
-        try:
-            while True:
-                done, _ = await asyncio.wait({next_task}, timeout=settings.sse_heartbeat_interval_s)
-                if not done:
-                    if await request.is_disconnected():
-                        next_task.cancel()
-                        break
-                    yield ": ping\n\n"
-                    continue
-                try:
-                    ev = next_task.result()
-                except StopAsyncIteration:
-                    break
-                yield _format_sse(ev["event"], ev["data"])
-                next_task = asyncio.create_task(upstream_iter.__anext__())
-        except Exception as exc:
-            yield _format_sse(
-                "error",
-                {"code": "AGENT_STREAM_ERROR", "message": f"Agent stream failed: {exc}", "retryable": True},
-            )
-        finally:
-            release_user_nim_turn(user_id)
-            if not next_task.done():
-                next_task.cancel()
-                try:
-                    await next_task
-                except (asyncio.CancelledError, StopAsyncIteration, Exception):
-                    pass
+        )
 
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    return stream_with_background_completion(
+        request,
+        user_id=user_id,
+        cancel_keys=[conv_id, task_id],
+        upstream_factory=_build_upstream,
+        heartbeat_s=settings.sse_heartbeat_interval_s,
+        initial_event=("task_started", {"task_id": task_id, "conversation_id": conv_id}),
+        on_cleanup=lambda: release_user_nim_turn(user_id),
+        error_event_code="AGENT_STREAM_ERROR",
     )
+
+
+@router.post("/api/tasks/{task_id}/cancel")
+async def cancel_agent_task(
+    task_id: str,
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Explicitly cancel a running background agent task owned by the caller."""
+    async with get_db(settings.db_path) as conn:
+        async with conn.execute("SELECT id, conversation_id FROM tasks WHERE id = ? AND user_id = ?", (task_id, user.user_id)) as cur:
+            row = await cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    cancelled = trigger_turn_cancel(user.user_id, task_id) or trigger_turn_cancel(user.user_id, row["conversation_id"])
+    return {"ok": True, "cancelled": cancelled}
 
 
 @router.post("/api/tasks/stream")

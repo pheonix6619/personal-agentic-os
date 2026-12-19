@@ -2366,6 +2366,81 @@ async def test_v2_plugin_registry_mcp_security_and_new_tools(tmp_path: Path) -> 
             assert stdio_deny.status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_background_turn_survives_disconnect_and_explicit_cancel(tmp_path: Path) -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from app.gateway import reset_user_nim_quotas, stream_with_background_completion, trigger_turn_cancel
+
+    reset_user_nim_quotas()
+    persisted_flag = False
+    cleaned_count = 0
+
+    class FakeReq:
+        def __init__(self, disconnected: bool) -> None:
+            self._disconnected = disconnected
+
+        async def is_disconnected(self) -> bool:
+            return self._disconnected
+
+    def cleanup_cb() -> None:
+        nonlocal cleaned_count
+        cleaned_count += 1
+
+    # 1. Passive HTTP disconnect (timeout heartbeat sees disconnected) must NOT abort producer
+    async def slow_upstream(cancel_ev: asyncio.Event):
+        nonlocal persisted_flag
+        yield {"event": "token", "data": {"text": "part1 "}}
+        await asyncio.sleep(0.15)
+        if not cancel_ev.is_set():
+            persisted_flag = True
+            yield {"event": "done", "data": {"ok": True}}
+
+    resp = stream_with_background_completion(
+        FakeReq(disconnected=True),
+        user_id="u1",
+        cancel_keys=["conv-bg"],
+        upstream_factory=slow_upstream,
+        heartbeat_s=0.05,
+        on_cleanup=cleanup_cb,
+    )
+    chunks = []
+    async for chunk in resp.body_iterator:
+        chunks.append(chunk)
+    await asyncio.sleep(0.25)
+    assert persisted_flag is True
+    assert cleaned_count == 1
+
+    # 2. Explicit trigger_turn_cancel MUST abort active producer cleanly and still run cleanup
+    cancelled_seen = False
+
+    async def blocking_upstream(cancel_ev: asyncio.Event):
+        nonlocal cancelled_seen
+        try:
+            yield {"event": "token", "data": {"text": "start"}}
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            cancelled_seen = True
+            raise
+
+    resp2 = stream_with_background_completion(
+        FakeReq(disconnected=False),
+        user_id="u1",
+        cancel_keys=["conv-cancel", "task-cancel"],
+        upstream_factory=blocking_upstream,
+        heartbeat_s=1.0,
+        on_cleanup=cleanup_cb,
+    )
+    it = resp2.body_iterator.__aiter__()
+    first_chunk = await it.__anext__()
+    assert "start" in first_chunk
+    assert trigger_turn_cancel("u1", "conv-cancel") is True
+    await asyncio.sleep(0.05)
+    assert cancelled_seen is True
+    assert cleaned_count == 2
+
+
+
 
 
 

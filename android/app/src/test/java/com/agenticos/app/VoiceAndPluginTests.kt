@@ -1,11 +1,15 @@
 package com.agenticos.app
 
 import com.agenticos.app.data.voice.OnDeviceVoiceCoordinator
+import com.agenticos.app.data.voice.SpeechScriptParser
+import com.agenticos.app.domain.model.BuiltInPersonaVoices
 import com.agenticos.app.domain.model.DevicePluginId
 import com.agenticos.app.domain.model.McpServerConfig
+import com.agenticos.app.domain.model.PersonaVoiceProfile
 import com.agenticos.app.domain.model.PluginConfig
 import com.agenticos.app.domain.model.VoiceEngineType
 import com.agenticos.app.domain.model.VoiceLanguage
+import com.agenticos.app.domain.model.VoiceModelArch
 import com.agenticos.app.domain.model.VoiceModelCatalog
 import com.agenticos.app.domain.model.VoiceModelKind
 import com.agenticos.app.domain.model.VoicePreferences
@@ -31,8 +35,34 @@ class VoiceAndPluginTests {
             spec.files.forEach { assertTrue(it.url.startsWith("https://")) }
         }
         assertTrue(models.any { it.kind == VoiceModelKind.VAD })
-        assertTrue(models.any { it.kind == VoiceModelKind.STT && it.id == "zipformer_en_in_int8" })
-        assertTrue(models.any { it.kind == VoiceModelKind.TTS && it.id == "piper_en_us_lessac_int8" })
+        assertTrue(models.any { it.kind == VoiceModelKind.STT && it.id == "zipformer_en_2023_int8" })
+        assertTrue(models.any { it.kind == VoiceModelKind.STT && it.id == "whisper_base_en_int8" })
+        assertTrue(models.any { it.kind == VoiceModelKind.TTS && it.arch == VoiceModelArch.KOKORO })
+    }
+
+    @Test
+    fun speechScriptParserHandlesPausesProsodyAndPersonaVoices() {
+        val ultronProfile = BuiltInPersonaVoices.forPersonality("ultron")
+        assertTrue(ultronProfile.baseSpeed < 0.90f)
+        assertTrue(ultronProfile.pauseMultiplier > 1.2f)
+        assertEquals(17, ultronProfile.kokoroSpeakerId)
+
+        val chunks = SpeechScriptParser.parse(
+            "Well... [slow]elementary pocket math.[/slow] [pause 500ms] *Listen carefully.*\n\nNew paragraph!",
+            ultronProfile,
+        )
+        assertTrue(chunks.size >= 3)
+        assertTrue(chunks[0].pauseAfterMs >= 300L)
+        assertTrue(chunks.any { it.rateMultiplier < 0.85f && it.text.contains("elementary") })
+        assertTrue(chunks.any { it.pauseAfterMs >= 500L })
+
+        val prefs = VoicePreferences()
+        assertFalse(prefs.preferOfflineSystemStt)
+        assertEquals(26, prefs.effectiveProfileFor("jarvis").kokoroSpeakerId)
+        val overridden = prefs.copy(
+            personaVoiceOverrides = mapOf("jarvis" to PersonaVoiceProfile(kokoroSpeakerId = 24, baseSpeed = 0.92f))
+        )
+        assertEquals(24, overridden.effectiveProfileFor("jarvis").kokoroSpeakerId)
     }
 
     @Test

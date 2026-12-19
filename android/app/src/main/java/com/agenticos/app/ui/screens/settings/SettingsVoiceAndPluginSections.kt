@@ -55,7 +55,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agenticos.app.R
+import com.agenticos.app.domain.model.BuiltInPersonaVoices
 import com.agenticos.app.domain.model.DeclarativePluginInstall
+import com.agenticos.app.domain.model.DevicePluginActionRequest
+import com.agenticos.app.domain.model.DevicePluginId
 import com.agenticos.app.domain.model.VoiceEngineType
 import com.agenticos.app.domain.model.VoiceLanguage
 import com.agenticos.app.domain.model.VoiceModelInstallState
@@ -182,6 +185,175 @@ fun SettingsVoiceContent(
                             onEvent(SettingsUiEvent.SelectSystemVoice(voiceName))
                         },
                     )
+                }
+            }
+        }
+    }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = stringResource(R.string.label_prefer_offline_stt),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = vp.preferOfflineSystemStt,
+            onCheckedChange = { onEvent(SettingsUiEvent.TogglePreferOfflineSystemStt(it)) },
+        )
+    }
+
+    OutlinedButton(
+        onClick = {
+            onEvent(
+                SettingsUiEvent.RunDeviceToolAction(
+                    DevicePluginActionRequest(
+                        pluginId = DevicePluginId.APP_LAUNCHER,
+                        title = "Android TTS Settings",
+                        target = "settings:voice",
+                    )
+                )
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text("Open Android System TTS Settings")
+    }
+
+    // Per-personality Voice Profile configurator (Kokoro speaker + cadence/pitch/pauses)
+    val personalities = state.personalityConfig.personalities
+    var selectedVoicePersonaId by remember(state.personalityConfig.activePersonalityId, personalities) {
+        mutableStateOf(
+            personalities.firstOrNull { it.id == state.personalityConfig.activePersonalityId }?.id
+                ?: personalities.firstOrNull()?.id
+                ?: "jarvis"
+        )
+    }
+    val personaProfile = vp.effectiveProfileFor(selectedVoicePersonaId)
+    val hasVoiceOverride = vp.personaVoiceOverrides.containsKey(selectedVoicePersonaId)
+    var expandedSpeakers by remember { mutableStateOf(false) }
+    val selectedSpeakerName = BuiltInPersonaVoices.kokoroSpeakers
+        .firstOrNull { it.first == personaProfile.kokoroSpeakerId }?.second
+        ?: "Speaker #${personaProfile.kokoroSpeakerId}"
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text("Personality Voices & Expressive Pauses", style = MaterialTheme.typography.titleSmall)
+    Text(
+        text = "Supports natural pauses (... , — , paragraphs) & tags: [pause 500ms], [slow]...[/slow], [fast]...[/fast], [low]...[/low], *emphasis*.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        personalities.forEach { persona ->
+            FilterChip(
+                selected = selectedVoicePersonaId == persona.id,
+                onClick = { selectedVoicePersonaId = persona.id },
+                label = { Text(persona.name.substringBefore(" (")) },
+            )
+        }
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { expandedSpeakers = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Kokoro Voice: $selectedSpeakerName", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DropdownMenu(
+                    expanded = expandedSpeakers,
+                    onDismissRequest = { expandedSpeakers = false },
+                ) {
+                    BuiltInPersonaVoices.kokoroSpeakers.forEach { (sid, label) ->
+                        DropdownMenuItem(
+                            text = { Text("$label (sid=$sid)") },
+                            onClick = {
+                                expandedSpeakers = false
+                                onEvent(
+                                    SettingsUiEvent.UpdatePersonaVoiceProfile(
+                                        selectedVoicePersonaId,
+                                        personaProfile.copy(kokoroSpeakerId = sid),
+                                    )
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "Base Cadence Speed: ${String.format(Locale.US, "%.2fx", personaProfile.baseSpeed)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Slider(
+                value = personaProfile.baseSpeed,
+                onValueChange = { next ->
+                    onEvent(
+                        SettingsUiEvent.UpdatePersonaVoiceProfile(
+                            selectedVoicePersonaId,
+                            personaProfile.copy(baseSpeed = next.coerceIn(0.75f, 1.35f)),
+                        )
+                    )
+                },
+                valueRange = 0.75f..1.35f,
+            )
+            Text(
+                text = "Tone Pitch (System TTS): ${String.format(Locale.US, "%.2fx", personaProfile.basePitch)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Slider(
+                value = personaProfile.basePitch,
+                onValueChange = { next ->
+                    onEvent(
+                        SettingsUiEvent.UpdatePersonaVoiceProfile(
+                            selectedVoicePersonaId,
+                            personaProfile.copy(basePitch = next.coerceIn(0.70f, 1.30f)),
+                        )
+                    )
+                },
+                valueRange = 0.70f..1.30f,
+            )
+            Text(
+                text = "Dramatic Pause Scale: ${String.format(Locale.US, "%.2fx", personaProfile.pauseMultiplier)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Slider(
+                value = personaProfile.pauseMultiplier,
+                onValueChange = { next ->
+                    onEvent(
+                        SettingsUiEvent.UpdatePersonaVoiceProfile(
+                            selectedVoicePersonaId,
+                            personaProfile.copy(pauseMultiplier = next.coerceIn(0.75f, 1.60f)),
+                        )
+                    )
+                },
+                valueRange = 0.75f..1.60f,
+            )
+            if (hasVoiceOverride) {
+                TextButton(
+                    onClick = { onEvent(SettingsUiEvent.ResetPersonaVoiceProfile(selectedVoicePersonaId)) },
+                ) {
+                    Text("Reset Persona Voice Default")
                 }
             }
         }

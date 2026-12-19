@@ -154,7 +154,7 @@
     <string name="voice_cancel">Cancel</string>
     <string name="voice_done">Done</string>
     <string name="voice_permission_denied_msg">Microphone permission is needed for on-device voice input.</string>
-    <string name="device_tools_chip">Device</string>
+    <string name="label_prefer_offline_stt">Prefer offline System STT pack (uncheck for best accuracy online)</string>
     <string name="section_voice_speech">Voice &amp; Speech</string>
     <string name="label_stt_engine">Speech-to-Text Engine</string>
     <string name="label_tts_engine">Text-to-Speech Engine</string>

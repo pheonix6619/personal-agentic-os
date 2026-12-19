@@ -11,10 +11,11 @@ import weakref
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 import httpx
-from fastapi.responses import JSONResponse
+from fastapi import Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from httpx_sse import aconnect_sse
 
 from .config import Settings
@@ -48,6 +49,131 @@ _last_nim_request_ts: float = 0.0
 _user_nim_calls: dict[str, deque[float]] = {}
 _user_nim_last_turn: dict[str, float] = {}
 _user_nim_active_turns: dict[str, int] = {}
+_active_turn_handles: dict[tuple[str, str], tuple[asyncio.Event, asyncio.Task[Any]]] = {}
+_active_turn_tasks: set[asyncio.Task[Any]] = set()
+
+
+def register_active_turn(
+    user_id: str,
+    cancel_keys: list[str],
+    cancel_event: asyncio.Event,
+    task: asyncio.Task[Any],
+) -> None:
+    """Track an active chat/agent generation task so explicit Stop cancels it across requests."""
+    _active_turn_tasks.add(task)
+    task.add_done_callback(_active_turn_tasks.discard)
+    for key in cancel_keys:
+        if user_id and key:
+            _active_turn_handles[(user_id, key)] = (cancel_event, task)
+
+
+def clear_active_turn(user_id: str, cancel_keys: list[str], cancel_event: asyncio.Event) -> None:
+    """Remove cancel handles belonging to the finished turn without clobbering newer turns."""
+    for key in cancel_keys:
+        existing = _active_turn_handles.get((user_id, key))
+        if existing is not None and existing[0] is cancel_event:
+            _active_turn_handles.pop((user_id, key), None)
+
+
+def trigger_turn_cancel(user_id: str, scope_id: str) -> bool:
+    """Explicitly abort an active background chat or agent turn owned by the caller."""
+    entry = _active_turn_handles.get((user_id, scope_id))
+    if not entry:
+        return False
+    cancel_event, task = entry
+    cancel_event.set()
+    if not task.done():
+        task.cancel()
+    return True
+
+
+def stream_with_background_completion(
+    request: Request,
+    *,
+    user_id: str,
+    cancel_keys: list[str],
+    upstream_factory: Callable[[asyncio.Event], AsyncIterator[dict[str, Any]]],
+    heartbeat_s: float,
+    initial_event: tuple[str, dict[str, Any]] | None = None,
+    on_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    on_cleanup: Callable[[], None] | None = None,
+    error_event_code: str = "STREAM_INTERNAL_ERROR",
+) -> StreamingResponse:
+    """Run SSE generation inside a detached background task so passive socket drops finish persisting."""
+    cancel_event = asyncio.Event()
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    detached = False
+
+    async def _producer() -> None:
+        try:
+            upstream_iter = upstream_factory(cancel_event).__aiter__()
+            while True:
+                if cancel_event.is_set():
+                    break
+                try:
+                    ev = await upstream_iter.__anext__()
+                except StopAsyncIteration:
+                    break
+                if on_event is not None:
+                    await on_event(ev)
+                if not detached:
+                    await queue.put(ev)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if not detached:
+                await queue.put(
+                    {
+                        "event": "error",
+                        "data": {
+                            "code": error_event_code,
+                            "message": f"Stream interrupted: {exc}",
+                            "retryable": True,
+                        },
+                    }
+                )
+        finally:
+            clear_active_turn(user_id, cancel_keys, cancel_event)
+            if on_cleanup is not None:
+                on_cleanup()
+            if not detached:
+                await queue.put(None)
+
+    producer_task = asyncio.create_task(_producer())
+    register_active_turn(user_id, cancel_keys, cancel_event, producer_task)
+
+    async def _sse_body() -> AsyncIterator[str]:
+        nonlocal detached
+        if initial_event is not None:
+            yield f"event: {initial_event[0]}\ndata: {json.dumps(initial_event[1])}\n\n"
+        try:
+            while True:
+                try:
+                    ev = await asyncio.wait_for(queue.get(), timeout=max(0.05, heartbeat_s))
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected():
+                        detached = True
+                        break
+                    yield ": ping\n\n"
+                    continue
+                if ev is None:
+                    break
+                yield f"event: {ev['event']}\ndata: {json.dumps(ev['data'])}\n\n"
+        except asyncio.CancelledError:
+            detached = True
+        finally:
+            # Passive HTTP disconnect leaves producer running to persist reply; Stop hits /cancel.
+            detached = True
+
+    return StreamingResponse(
+        _sse_body(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 class UserNimQuotaExceeded(Exception):
@@ -101,6 +227,7 @@ def reset_user_nim_quotas() -> None:
     _user_nim_calls.clear()
     _user_nim_last_turn.clear()
     _user_nim_active_turns.clear()
+    _active_turn_handles.clear()
 
 
 def get_user_nim_quota_status(user_id: str, settings: Settings) -> dict[str, Any]:

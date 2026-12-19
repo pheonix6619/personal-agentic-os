@@ -502,8 +502,8 @@ async def run_agent_task(
 
     while step_no < max_steps:
         if is_disconnected_cb and await is_disconnected_cb():
-            await _save_task_checkpoint(settings, task_id, "cancelled", step_no, agent_messages, error_detail="Client disconnected")
-            yield {"event": "error", "data": {"code": "CLIENT_DISCONNECTED", "message": "Task paused/cancelled on disconnect."}}
+            await _save_task_checkpoint(settings, task_id, "cancelled", step_no, agent_messages, error_detail="Cancelled by user")
+            yield {"event": "error", "data": {"code": "CLIENT_CANCELLED", "message": "Task cancelled by user."}}
             return
 
         agent_messages, compacted = _compact_agent_messages(agent_messages)
@@ -529,6 +529,11 @@ async def run_agent_task(
                 json=req_payload,
                 timeout=httpx.Timeout(connect=10.0, read=180.0, write=30.0, pool=10.0),
             )
+        except asyncio.CancelledError:
+            await asyncio.shield(
+                _save_task_checkpoint(settings, task_id, "cancelled", step_no, agent_messages, error_detail="Cancelled by user")
+            )
+            raise
         except httpx.HTTPError as exc:
             await record_model_failure(settings, model_id, None, type(exc).__name__, "agent_network_error", user_id=user_id)
             await _save_task_checkpoint(settings, task_id, "paused_provider_unavailable", step_no, agent_messages, error_detail=str(exc))
