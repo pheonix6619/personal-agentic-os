@@ -56,12 +56,12 @@ class PreferencesStore @Inject constructor(
         val cachedUserHasKey = booleanPreferencesKey("cached_user_has_key_v1")
         val cachedUserKeyMasked = stringPreferencesKey("cached_user_key_masked_v1")
         val cachedUserKeyPrefix = stringPreferencesKey("cached_user_key_prefix_v1")
-        val voiceSttEngine = stringPreferencesKey("voice_stt_engine_v2")
+        val voiceSttEngine = stringPreferencesKey("voice_stt_engine_v205")
         val voiceTtsEngine = stringPreferencesKey("voice_tts_engine_v2")
         val voiceLanguage = stringPreferencesKey("voice_language_v2")
         val voiceSpeed = floatPreferencesKey("voice_speed_v2")
         val voiceAutoSpeak = booleanPreferencesKey("voice_auto_speak_v2")
-        val voicePreferOfflineSystemStt = booleanPreferencesKey("voice_prefer_offline_sys_stt_v2")
+        val voicePreferOfflineSystemStt = booleanPreferencesKey("voice_prefer_offline_sys_stt_v205")
         val voiceSystemName = stringPreferencesKey("voice_system_name_v2")
         val voiceSttModelId = stringPreferencesKey("voice_stt_model_id_v2")
         val voiceTtsModelId = stringPreferencesKey("voice_tts_model_id_v2")
@@ -245,7 +245,7 @@ class PreferencesStore @Inject constructor(
             .getOrDefault(VoiceLanguage.EN_IN),
         speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.0f).coerceIn(0.75f, 1.5f),
         autoSpeakReplies = prefs[Keys.voiceAutoSpeak] ?: false,
-        preferOfflineSystemStt = prefs[Keys.voicePreferOfflineSystemStt] ?: false,
+        preferOfflineSystemStt = prefs[Keys.voicePreferOfflineSystemStt] ?: true,
         selectedSystemVoiceName = prefs[Keys.voiceSystemName].orEmpty(),
         activeSttModelId = prefs[Keys.voiceSttModelId]?.takeIf { it.isNotBlank() } ?: "zipformer_en_2023_int8",
         activeTtsModelId = prefs[Keys.voiceTtsModelId]?.takeIf { it.isNotBlank() } ?: "kokoro_multi_lang_int8",

@@ -164,7 +164,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         if (useSherpa) {
             startSherpaListening(prefs, extraHotwords, onFinalText)
         } else {
-            startSystemListening(prefs, extraHotwords, allowRetry = true, forceStandardRecognizer = false, onFinalText = onFinalText)
+            startSystemListening(prefs, extraHotwords, allowRetry = true, flipRecognizerMode = false, onFinalText = onFinalText)
         }
     }
 
@@ -306,7 +306,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         prefs: VoicePreferences,
         extraHotwords: List<String>,
         allowRetry: Boolean,
-        forceStandardRecognizer: Boolean,
+        flipRecognizerMode: Boolean,
         onFinalText: (String) -> Unit,
     ) {
         scope.launch(Dispatchers.Main) {
@@ -320,8 +320,8 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             delay(140L)
             if (_status.value.sttState != SttSessionState.LISTENING) return@launch
 
-            val useOfflineApi = !forceStandardRecognizer &&
-                prefs.preferOfflineSystemStt &&
+            val wantOfflineApi = if (flipRecognizerMode) !prefs.preferOfflineSystemStt else prefs.preferOfflineSystemStt
+            val useOfflineApi = wantOfflineApi &&
                 Build.VERSION.SDK_INT >= 31 &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
@@ -352,8 +352,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                if (!forceStandardRecognizer && prefs.preferOfflineSystemStt) {
+                if (wantOfflineApi) {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
                 if (prefs.language != VoiceLanguage.AUTO) {
@@ -380,7 +379,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                     if (systemRecognizer === recognizer) systemRecognizer = null
 
                     if (allowRetry && (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
-                        startSystemListening(prefs, extraHotwords, allowRetry = false, forceStandardRecognizer = true, onFinalText = onFinalText)
+                        startSystemListening(prefs, extraHotwords, allowRetry = false, flipRecognizerMode = true, onFinalText = onFinalText)
                         return
                     }
                     if ((error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_NETWORK) &&
@@ -548,6 +547,9 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                             val partial = onlineRec.getResult(onlineStream).text.trim()
                             if (partial.isNotBlank()) {
                                 _status.update { it.copy(partialTranscript = partial) }
+                                if (onlineRec.isEndpoint(onlineStream)) {
+                                    break
+                                }
                             }
                         }
                     } else if (vad == null || speechHangover > 0 || peak > 0.04f) {

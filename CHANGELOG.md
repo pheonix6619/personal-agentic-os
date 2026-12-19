@@ -7,6 +7,11 @@ Versioning rule:
 ## [Planned / Next Update — 2.1.0]
 - **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (postponed from `2.0.4`).
 
+## [2.0.5] - 2026-12-19 (`versionCode = 20` · +1 increment)
+1. **Live Word-by-Word Auto-Sentence STT Restoration (`OnDeviceVoiceCoordinator`, `VoiceModels`, `PreferencesStore`):**
+   - Restored `v2.0.0`'s live word-by-word System On-Device STT (`createOnDeviceSpeechRecognizer` + `EXTRA_PREFER_OFFLINE` default `true`, removing `EXTRA_CALLING_PACKAGE` that triggered `ERROR_CLIENT (code 5)` on Xiaomi/Android 17) so sentences auto-complete cleanly without manual Done clicks.
+   - Added automatic end-of-utterance detection (`onlineRec.isEndpoint`) to `Streaming Zipformer` local STT while keeping `Kokoro v1.0 Multi-Voice` per-personality TTS and cadence/pause formatting untouched.
+
 ## [2.0.4] - 2026-12-19 (`versionCode = 19` · +4 feature increments from `2.0.0`)
 1. **Background Request Persistence (`ActiveTurnForegroundService`, `gateway.py`, `conversations.py`, `tasks.py`):**
    - Added short-lived `FOREGROUND_SERVICE_DATA_SYNC` service during active chat/agent turns and voice model downloads so Android/MIUI does not freeze network sockets when switching apps.

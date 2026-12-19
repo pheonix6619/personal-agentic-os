@@ -119,7 +119,7 @@ data class VoicePreferences(
     val language: VoiceLanguage = VoiceLanguage.EN_IN,
     val speechSpeed: Float = 1.0f,
     val autoSpeakReplies: Boolean = false,
-    val preferOfflineSystemStt: Boolean = false,
+    val preferOfflineSystemStt: Boolean = true,
     val selectedSystemVoiceName: String = "",
     val activeSttModelId: String = "zipformer_en_2023_int8",
     val activeTtsModelId: String = "kokoro_multi_lang_int8",

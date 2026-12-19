@@ -57,7 +57,7 @@ class VoiceAndPluginTests {
         assertTrue(chunks.any { it.pauseAfterMs >= 500L })
 
         val prefs = VoicePreferences()
-        assertFalse(prefs.preferOfflineSystemStt)
+        assertTrue(prefs.preferOfflineSystemStt)
         assertEquals(26, prefs.effectiveProfileFor("jarvis").kokoroSpeakerId)
         val overridden = prefs.copy(
             personaVoiceOverrides = mapOf("jarvis" to PersonaVoiceProfile(kokoroSpeakerId = 24, baseSpeed = 0.92f))
