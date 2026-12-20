@@ -415,3 +415,24 @@ data class CancelTurnResponseDto(
     val ok: Boolean = false,
     val cancelled: Boolean = false,
 )
+
+@Serializable
+data class ServerTtsRequestDto(
+    val text: String,
+    @SerialName("personality_id") val personalityId: String = "jarvis",
+    val voice: String = "",
+    val language: String = "en-US",
+    @SerialName("sample_rate_hz") val sampleRateHz: Int = 22050,
+)
+
+@Serializable
+data class ServerSttResponseDto(
+    val text: String = "",
+    val provider: String = "",
+)
+
+@Serializable
+data class ServerVoicesResponseDto(
+    val voices: List<String> = emptyList(),
+    val cached: Boolean = false,
+)

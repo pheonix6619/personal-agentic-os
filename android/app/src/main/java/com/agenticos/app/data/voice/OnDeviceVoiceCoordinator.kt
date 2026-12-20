@@ -22,6 +22,8 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.content.ContextCompat
+import com.agenticos.app.data.remote.BackendApiClient
+import com.agenticos.app.data.remote.ServerTtsRequestDto
 import com.agenticos.app.domain.model.PersonaVoiceProfile
 import com.agenticos.app.domain.model.SttSessionState
 import com.agenticos.app.domain.model.TtsPlaybackState
@@ -52,9 +54,12 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,10 +68,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.math.sqrt
 
 data class VoiceRuntimeStatus(
     val sttState: SttSessionState = SttSessionState.IDLE,
@@ -83,6 +94,7 @@ data class VoiceRuntimeStatus(
 class OnDeviceVoiceCoordinator @Inject constructor(
     @ApplicationContext private val context: Context,
     private val modelManager: VoiceModelManager,
+    private val api: BackendApiClient,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _status = MutableStateFlow(VoiceRuntimeStatus())
@@ -109,6 +121,9 @@ class OnDeviceVoiceCoordinator @Inject constructor(
     private var idleUnloadJob: Job? = null
     @Volatile
     private var activeAudioTrack: AudioTrack? = null
+    @Volatile
+    private var serverListeningMode = false
+    private val serverFlushRequested = AtomicBoolean(false)
     private val vadSpeechSegments = mutableListOf<FloatArray>()
     private val rawFallbackChunks = mutableListOf<FloatArray>()
 
@@ -140,16 +155,19 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         }
         stopSpeaking()
         idleUnloadJob?.cancel()
+        serverFlushRequested.set(false)
+        serverListeningMode = false
 
         val sherpaStreamingId = findInstalledStreamingSttId(prefs.activeSttModelId)
         val sherpaSelectedInstalled = modelManager.isInstalled(prefs.activeSttModelId)
+        val useServerNim = prefs.sttEngine == VoiceEngineType.SERVER_NIM
         val useSherpa = (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && sherpaSelectedInstalled) ||
             (prefs.sttEngine == VoiceEngineType.SYSTEM_ON_DEVICE && !SpeechRecognizer.isRecognitionAvailable(context) && sherpaStreamingId != null)
         if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX && !sherpaSelectedInstalled) {
             _status.update {
                 it.copy(
                     sttState = SttSessionState.ERROR,
-                    errorMessage = "Selected offline STT model is not downloaded yet. Download it in Settings -> Voice & Speech or switch to System On-Device.",
+                    errorMessage = "Selected offline STT model is not downloaded yet. Download it in Settings -> Voice & Speech or switch to Server (NIM).",
                 )
             }
             return
@@ -164,11 +182,13 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 errorMessage = null,
             )
         }
-        if (useSherpa) {
-            val targetId = if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX) prefs.activeSttModelId else (sherpaStreamingId ?: prefs.activeSttModelId)
-            startSherpaListening(prefs.copy(activeSttModelId = targetId), extraHotwords, onFinalText)
-        } else {
-            startSystemListening(prefs, extraHotwords, allowRetry = true, flipRecognizerMode = false, onFinalText = onFinalText)
+        when {
+            useServerNim -> startServerPhraseListening(prefs, extraHotwords, onFinalText)
+            useSherpa -> {
+                val targetId = if (prefs.sttEngine == VoiceEngineType.SHERPA_ONNX) prefs.activeSttModelId else (sherpaStreamingId ?: prefs.activeSttModelId)
+                startSherpaListening(prefs.copy(activeSttModelId = targetId), extraHotwords, onFinalText)
+            }
+            else -> startSystemListening(prefs, extraHotwords, allowRetry = true, flipRecognizerMode = false, onFinalText = onFinalText)
         }
     }
 
@@ -176,8 +196,13 @@ class OnDeviceVoiceCoordinator @Inject constructor(
         val currentStt = _status.value.sttState
         if (currentStt != SttSessionState.LISTENING) return
         if (recordingJob?.isActive == true) {
-            recordingJob?.cancel()
-            finalizeSherpaOfflineIfBuffered(onFinalText)
+            if (serverListeningMode) {
+                serverFlushRequested.set(true)
+                _status.update { it.copy(sttState = SttSessionState.PROCESSING, amplitudeLevel = 0f) }
+            } else {
+                recordingJob?.cancel()
+                finalizeSherpaOfflineIfBuffered(onFinalText)
+            }
         } else {
             scope.launch(Dispatchers.Main) {
                 if (systemRecognizerReady) {
@@ -191,6 +216,8 @@ class OnDeviceVoiceCoordinator @Inject constructor(
     }
 
     fun cancelListening() {
+        serverFlushRequested.set(false)
+        serverListeningMode = false
         recordingJob?.cancel()
         recordingJob = null
         synchronized(vadSpeechSegments) { vadSpeechSegments.clear() }
@@ -223,21 +250,24 @@ class OnDeviceVoiceCoordinator @Inject constructor(
 
         val hasTelugu = prefs.language == VoiceLanguage.TE_IN || segments.any { containsTeluguScript(it.text) }
         val installedTtsSpec = findInstalledTtsSpec(prefs.activeTtsModelId)
-        val useSherpa = prefs.ttsEngine == VoiceEngineType.SHERPA_ONNX &&
-            !hasTelugu &&
-            installedTtsSpec != null &&
-            hasMemoryHeadroomForModel(installedTtsSpec.ramMb)
 
-        if (useSherpa) {
-            speakWithSherpaTts(
-                messageId,
-                segments,
-                prefs.copy(activeTtsModelId = installedTtsSpec!!.id),
-                profile,
-                installedTtsSpec.arch,
-            )
-        } else {
-            speakWithSystemTts(messageId, segments, prefs, profile)
+        when {
+            prefs.ttsEngine == VoiceEngineType.SERVER_NIM && !hasTelugu -> {
+                speakWithServerTts(messageId, rawText, prefs, profile, personalityId, segments)
+            }
+            prefs.ttsEngine == VoiceEngineType.SHERPA_ONNX &&
+                !hasTelugu &&
+                installedTtsSpec != null &&
+                hasMemoryHeadroomForModel(installedTtsSpec.ramMb) -> {
+                speakWithSherpaTts(
+                    messageId,
+                    segments,
+                    prefs.copy(activeTtsModelId = installedTtsSpec.id),
+                    profile,
+                    installedTtsSpec.arch,
+                )
+            }
+            else -> speakWithSystemTts(messageId, segments, prefs, profile)
         }
     }
 
@@ -854,7 +884,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
             direct ?: greedyBpeTokenize(word, vocab)
         }
         if (lines.isEmpty()) return null
-        val out = File(modelManager.modelDir("silero_vad_int8").parentFile, "hotwords_active.txt")
+        val out = File(modelManager.modelDir("zipformer_en_in_int8").parentFile, "hotwords_active.txt")
         out.writeText(lines.joinToString("\n"))
         out.absolutePath
     }.getOrNull()
@@ -905,7 +935,7 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                         it.copy(
                             ttsState = TtsPlaybackState.ERROR,
                             speakingMessageId = null,
-                            errorMessage = "System TTS unavailable. Download Kokoro or Piper in Settings -> Voice & Speech.",
+                            errorMessage = "System TTS unavailable. Download Offline Local TTS in Settings -> Voice & Speech.",
                         )
                     }
                 }
@@ -1036,6 +1066,473 @@ class OnDeviceVoiceCoordinator @Inject constructor(
                 scheduleIdleRelease()
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startServerPhraseListening(
+        prefs: VoicePreferences,
+        extraHotwords: List<String>,
+        onFinalText: (String) -> Unit,
+    ) {
+        serverListeningMode = true
+        recordingJob = scope.launch(Dispatchers.IO) {
+            val sampleRate = 16000
+            val frameSize = 512
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            ).coerceAtLeast(frameSize * 8)
+
+            var audioRecord = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf,
+            )
+            if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                audioRecord.release()
+                audioRecord = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf,
+                )
+            }
+            if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
+                audioRecord.release()
+                serverListeningMode = false
+                withContext(Dispatchers.Main) {
+                    _status.update {
+                        it.copy(sttState = SttSessionState.ERROR, errorMessage = "Unable to open microphone.")
+                    }
+                }
+                return@launch
+            }
+
+            val ns = if (NoiseSuppressor.isAvailable()) {
+                runCatching { NoiseSuppressor.create(audioRecord.audioSessionId)?.apply { enabled = true } }.getOrNull()
+            } else null
+            val agc = if (AutomaticGainControl.isAvailable()) {
+                runCatching { AutomaticGainControl.create(audioRecord.audioSessionId)?.apply { enabled = true } }.getOrNull()
+            } else null
+
+            val phraseChannel = Channel<ShortArray>(Channel.UNLIMITED)
+            val committedPhrases = StringBuilder()
+            val firstErrorMsg = AtomicReference<String?>(null)
+            val shouldFallbackToLocal = AtomicBoolean(false)
+
+            val sttLang = when (prefs.language) {
+                VoiceLanguage.TE_IN -> "te"
+                VoiceLanguage.EN_IN -> "en-IN"
+                VoiceLanguage.EN_US -> "en-US"
+                VoiceLanguage.AUTO -> "auto"
+            }
+
+            val uploaderJob = launch {
+                for (pcmSamples in phraseChannel) {
+                    if (!isActive) break
+                    if (pcmSamples.size < sampleRate / 8) continue
+                    val wavBytes = encodePcm16MonoToWav(pcmSamples, sampleRate)
+                    val result = runCatching {
+                        api.uploadAudioForStt(wavBytes = wavBytes, language = sttLang)
+                    }
+                    result.onSuccess { resp ->
+                        val chunkText = resp.text.trim()
+                        if (chunkText.isNotEmpty()) {
+                            val live = synchronized(committedPhrases) {
+                                if (committedPhrases.isNotEmpty()) committedPhrases.append(' ')
+                                committedPhrases.append(chunkText)
+                                committedPhrases.toString()
+                            }
+                            _status.update { it.copy(partialTranscript = live, errorMessage = null) }
+                        }
+                    }.onFailure { err ->
+                        val msg = err.message.orEmpty()
+                        firstErrorMsg.compareAndSet(null, msg.ifBlank { "Cloud STT failed" })
+                        val hasCommitted = synchronized(committedPhrases) { committedPhrases.isNotEmpty() }
+                        if (!hasCommitted && !msg.contains("NVIDIA", ignoreCase = true)) {
+                            shouldFallbackToLocal.set(true)
+                        }
+                    }
+                }
+            }
+
+            try {
+                audioRecord.startRecording()
+                val frame = ShortArray(frameSize)
+                val preroll = ArrayDeque<ShortArray>(12)
+                val currentPhrase = ByteArrayOutputStream(sampleRate * 4)
+                var currentPhraseSamples = 0
+                var inSpeech = false
+                var hasSpokenOnce = false
+                var noiseFloor = 0.010f
+                var calibrationFrames = 0
+                var silenceFrames = 0
+                var idleFrames = 0
+
+                while (isActive && !serverFlushRequested.get()) {
+                    val read = audioRecord.read(frame, 0, frame.size)
+                    if (read <= 0) continue
+
+                    var sumSq = 0.0
+                    for (i in 0 until read) {
+                        val norm = frame[i] / 32768.0
+                        sumSq += norm * norm
+                    }
+                    val rms = sqrt(sumSq / read).toFloat()
+                    _status.update { it.copy(amplitudeLevel = (rms * 5.2f).coerceIn(0f, 1f)) }
+
+                    if (calibrationFrames < 6) {
+                        noiseFloor = ((noiseFloor * calibrationFrames) + rms) / (calibrationFrames + 1)
+                        calibrationFrames++
+                    }
+
+                    val threshold = (noiseFloor * 2.8f).coerceIn(0.012f, 0.055f)
+                    val frameBytes = ByteBuffer.allocate(read * 2).order(ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until read) frameBytes.putShort(frame[i])
+
+                    if (rms >= threshold) {
+                        if (!inSpeech) {
+                            inSpeech = true
+                            hasSpokenOnce = true
+                            for (pre in preroll) {
+                                val pb = ByteBuffer.allocate(pre.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                                for (s in pre) pb.putShort(s)
+                                currentPhrase.write(pb.array())
+                                currentPhraseSamples += pre.size
+                            }
+                            preroll.clear()
+                        }
+                        silenceFrames = 0
+                        idleFrames = 0
+                        currentPhrase.write(frameBytes.array())
+                        currentPhraseSamples += read
+
+                        // Flush continuous speech periodically (~12s) so long thoughts update live
+                        if (currentPhraseSamples >= sampleRate * 12) {
+                            phraseChannel.trySend(bytesToShortArray(currentPhrase.toByteArray()))
+                            currentPhrase.reset()
+                            currentPhraseSamples = 0
+                        }
+                    } else {
+                        if (!inSpeech) {
+                            noiseFloor = (noiseFloor * 0.96f + rms * 0.04f).coerceIn(0.004f, 0.035f)
+                            val copy = frame.copyOf(read)
+                            if (preroll.size >= 10) preroll.removeFirst()
+                            preroll.addLast(copy)
+                            idleFrames++
+                            val autoStopFrames = if (hasSpokenOnce) 172 else 260 // ~5.5s post-speech or ~8.3s initial
+                            if (idleFrames >= autoStopFrames) break
+                        } else {
+                            silenceFrames++
+                            currentPhrase.write(frameBytes.array())
+                            currentPhraseSamples += read
+                            if (silenceFrames >= 26) { // ~830ms pause ends current phrase while keeping mic live
+                                if (currentPhraseSamples >= sampleRate / 3) {
+                                    phraseChannel.trySend(bytesToShortArray(currentPhrase.toByteArray()))
+                                }
+                                currentPhrase.reset()
+                                currentPhraseSamples = 0
+                                inSpeech = false
+                                silenceFrames = 0
+                                idleFrames = 0
+                            }
+                        }
+                    }
+
+                    if (shouldFallbackToLocal.get()) break
+                }
+
+                // Flush trailing spoken phrase on Done or auto-stop
+                if (!shouldFallbackToLocal.get() && currentPhraseSamples >= sampleRate / 6 && (inSpeech || hasSpokenOnce)) {
+                    phraseChannel.trySend(bytesToShortArray(currentPhrase.toByteArray()))
+                }
+                phraseChannel.close()
+                val committedBeforeJoin = synchronized(committedPhrases) { committedPhrases.isEmpty() }
+                if (committedBeforeJoin && serverFlushRequested.get()) {
+                    _status.update { it.copy(sttState = SttSessionState.PROCESSING, amplitudeLevel = 0f) }
+                }
+                uploaderJob.join()
+
+                val finalText = synchronized(committedPhrases) { committedPhrases.toString().trim() }
+                if (shouldFallbackToLocal.get() && finalText.isEmpty() && !serverFlushRequested.get()) {
+                    serverListeningMode = false
+                    val streamingId = findInstalledStreamingSttId(prefs.activeSttModelId)
+                    withContext(Dispatchers.Main) {
+                        _status.update { it.copy(sttState = SttSessionState.LISTENING, errorMessage = null) }
+                        if (streamingId != null) {
+                            startSherpaListening(prefs.copy(activeSttModelId = streamingId), extraHotwords, onFinalText)
+                        } else {
+                            startSystemListening(prefs, extraHotwords, allowRetry = true, flipRecognizerMode = false, onFinalText = onFinalText)
+                        }
+                    }
+                    return@launch
+                }
+
+                withContext(Dispatchers.Main) {
+                    val capturedErr = firstErrorMsg.get()
+                    if (finalText.isNotEmpty()) {
+                        _status.update {
+                            it.copy(
+                                sttState = SttSessionState.IDLE,
+                                partialTranscript = finalText,
+                                finalTranscript = finalText,
+                                amplitudeLevel = 0f,
+                                errorMessage = null,
+                            )
+                        }
+                        onFinalText(finalText)
+                    } else if (capturedErr != null) {
+                        val friendlyErr = if (capturedErr.contains("NVIDIA", ignoreCase = true)) {
+                            "Cloud NIM STT requires your NVIDIA API key in Settings, or switch to System / Offline Local."
+                        } else {
+                            "Cloud STT error: $capturedErr"
+                        }
+                        _status.update {
+                            it.copy(
+                                sttState = SttSessionState.ERROR,
+                                amplitudeLevel = 0f,
+                                errorMessage = friendlyErr,
+                            )
+                        }
+                    } else {
+                        _status.update { it.copy(sttState = SttSessionState.IDLE, amplitudeLevel = 0f) }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                phraseChannel.close()
+                uploaderJob.cancel()
+                throw ce
+            } catch (err: Exception) {
+                phraseChannel.close()
+                uploaderJob.cancel()
+                withContext(Dispatchers.Main) {
+                    _status.update {
+                        it.copy(
+                            sttState = SttSessionState.ERROR,
+                            amplitudeLevel = 0f,
+                            errorMessage = "Cloud STT failed: ${err.message}",
+                        )
+                    }
+                }
+            } finally {
+                serverListeningMode = false
+                serverFlushRequested.set(false)
+                runCatching { ns?.release() }
+                runCatching { agc?.release() }
+                runCatching { audioRecord.stop() }
+                runCatching { audioRecord.release() }
+                scheduleIdleRelease()
+            }
+        }
+    }
+
+    private fun speakWithServerTts(
+        messageId: String,
+        rawText: String,
+        prefs: VoicePreferences,
+        profile: PersonaVoiceProfile,
+        personalityId: String,
+        fallbackSegments: List<TtsSpeechChunk>,
+    ) {
+        val batches = SpeechScriptParser.parseForSentenceStreaming(rawText, maxChunkChars = 220)
+        if (batches.isEmpty()) return
+
+        ttsJob = scope.launch(Dispatchers.IO) {
+            _status.update { it.copy(ttsState = TtsPlaybackState.SPEAKING, speakingMessageId = messageId, errorMessage = null) }
+            var track: AudioTrack? = null
+            var trackSampleRate = 0
+            var totalFramesWritten = 0L
+            var playedAnyChunk = false
+
+            try {
+                val langCode = if (prefs.language == VoiceLanguage.EN_IN) "en-IN" else "en-US"
+                val speedTarget = (prefs.speechSpeed * profile.baseSpeed).coerceIn(0.75f, 1.50f)
+
+                var nextFetch: Deferred<ByteArray>? = async {
+                    fetchServerTtsWav(batches[0], personalityId, profile.magpieVoice, langCode)
+                }
+
+                for (i in batches.indices) {
+                    if (!isActive) break
+                    val wavBytes = nextFetch!!.await()
+                    nextFetch = if (i + 1 < batches.size) {
+                        val nextText = batches[i + 1]
+                        async { fetchServerTtsWav(nextText, personalityId, profile.magpieVoice, langCode) }
+                    } else null
+
+                    val (sampleRate, dataOffset) = parseWavPcmSlice(wavBytes)
+                    val pcmLen = ((wavBytes.size - dataOffset) and 1.inv()).coerceAtLeast(0)
+                    if (pcmLen <= 0) continue
+
+                    if (track == null || trackSampleRate != sampleRate) {
+                        runCatching {
+                            track?.stop()
+                            track?.release()
+                        }
+                        val minBuf = AudioTrack.getMinBufferSize(
+                            sampleRate,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                        ).coerceAtLeast(8192)
+                        val created = AudioTrack.Builder()
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            .setAudioFormat(
+                                AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(sampleRate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build()
+                            )
+                            .setBufferSizeInBytes(minBuf * 2)
+                            .setTransferMode(AudioTrack.MODE_STREAM)
+                            .build()
+                        if (kotlin.math.abs(speedTarget - 1.0f) > 0.02f) {
+                            runCatching {
+                                val pp = created.playbackParams
+                                pp.speed = speedTarget
+                                created.playbackParams = pp
+                            }
+                        }
+                        created.play()
+                        track = created
+                        activeAudioTrack = created
+                        trackSampleRate = sampleRate
+                        totalFramesWritten = 0L
+                    }
+
+                    val written = track.write(wavBytes, dataOffset, pcmLen, AudioTrack.WRITE_BLOCKING)
+                    if (written > 0) {
+                        totalFramesWritten += (written / 2L)
+                        playedAnyChunk = true
+                    }
+                }
+
+                track?.let { t ->
+                    runCatching { t.stop() }
+                    var waitedMs = 0
+                    while (isActive && totalFramesWritten > 0 && waitedMs < 4000) {
+                        val head = runCatching { t.playbackHeadPosition.toLong() and 0xFFFFFFFFL }.getOrDefault(totalFramesWritten)
+                        if (head >= totalFramesWritten) break
+                        delay(40)
+                        waitedMs += 40
+                    }
+                    runCatching { t.release() }
+                }
+                activeAudioTrack = null
+                _status.update { it.copy(ttsState = TtsPlaybackState.IDLE, speakingMessageId = null) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Exception) {
+                runCatching {
+                    track?.pause()
+                    track?.flush()
+                    track?.release()
+                }
+                activeAudioTrack = null
+                if (!playedAnyChunk) {
+                    val installedLocal = findInstalledTtsSpec(prefs.activeTtsModelId)
+                    if (installedLocal != null && hasMemoryHeadroomForModel(installedLocal.ramMb)) {
+                        speakWithSherpaTts(
+                            messageId,
+                            fallbackSegments,
+                            prefs.copy(activeTtsModelId = installedLocal.id),
+                            profile,
+                            installedLocal.arch,
+                        )
+                    } else {
+                        speakWithSystemTts(messageId, fallbackSegments, prefs, profile)
+                    }
+                } else {
+                    _status.update {
+                        it.copy(
+                            ttsState = TtsPlaybackState.ERROR,
+                            speakingMessageId = null,
+                            errorMessage = "Cloud TTS error: ${err.message}",
+                        )
+                    }
+                }
+            } finally {
+                scheduleIdleRelease()
+            }
+        }
+    }
+
+    private suspend fun fetchServerTtsWav(
+        text: String,
+        personalityId: String,
+        magpieVoice: String,
+        language: String,
+    ): ByteArray {
+        val payload = api.json.encodeToString(
+            ServerTtsRequestDto.serializer(),
+            ServerTtsRequestDto(
+                text = text,
+                personalityId = personalityId,
+                voice = magpieVoice,
+                language = language,
+                sampleRateHz = 22050,
+            ),
+        )
+        return api.postJsonForBytes("/api/voice/tts", payload)
+    }
+
+    private fun parseWavPcmSlice(wav: ByteArray): Pair<Int, Int> {
+        if (wav.size < 44) return 22050 to 0
+        val riff = wav[0] == 'R'.code.toByte() && wav[1] == 'I'.code.toByte() &&
+            wav[2] == 'F'.code.toByte() && wav[3] == 'F'.code.toByte()
+        if (!riff) return 22050 to 0
+
+        val sr = ByteBuffer.wrap(wav, 24, 4).order(ByteOrder.LITTLE_ENDIAN).int.coerceIn(8000, 48000)
+        var offset = 12
+        while (offset + 8 <= wav.size) {
+            val isData = wav[offset] == 'd'.code.toByte() &&
+                wav[offset + 1] == 'a'.code.toByte() &&
+                wav[offset + 2] == 't'.code.toByte() &&
+                wav[offset + 3] == 'a'.code.toByte()
+            val chunkSize = ByteBuffer.wrap(wav, offset + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            if (isData) {
+                return sr to (offset + 8)
+            }
+            if (chunkSize < 0) break
+            offset += 8 + chunkSize + (chunkSize and 1)
+        }
+        return sr to 44
+    }
+
+    private fun bytesToShortArray(bytes: ByteArray): ShortArray {
+        val count = bytes.size / 2
+        val out = ShortArray(count)
+        ByteBuffer.wrap(bytes, 0, count * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(out)
+        return out
+    }
+
+    private fun encodePcm16MonoToWav(samples: ShortArray, sampleRate: Int): ByteArray {
+        val dataBytes = samples.size * 2
+        val buf = ByteBuffer.allocate(44 + dataBytes).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put('R'.code.toByte()).put('I'.code.toByte()).put('F'.code.toByte()).put('F'.code.toByte())
+        buf.putInt(36 + dataBytes)
+        buf.put('W'.code.toByte()).put('A'.code.toByte()).put('V'.code.toByte()).put('E'.code.toByte())
+        buf.put('f'.code.toByte()).put('m'.code.toByte()).put('t'.code.toByte()).put(' '.code.toByte())
+        buf.putInt(16) // PCM chunk size
+        buf.putShort(1) // PCM format
+        buf.putShort(1) // mono
+        buf.putInt(sampleRate)
+        buf.putInt(sampleRate * 2)
+        buf.putShort(2) // block align
+        buf.putShort(16) // bits per sample
+        buf.put('d'.code.toByte()).put('a'.code.toByte()).put('t'.code.toByte()).put('a'.code.toByte())
+        buf.putInt(dataBytes)
+        for (s in samples) buf.putShort(s)
+        return buf.array()
     }
 
     private fun ensureSherpaTtsLoaded(modelId: String, arch: VoiceModelArch) {

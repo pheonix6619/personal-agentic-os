@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     # NVIDIA NIM Gateway (server fallback disabled: each user must configure their own key)
     nvidia_api_key: str = ""
     nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvcf_tts_function_id: str = "877104f7-e885-42b9-8de8-f6e4c6303969"
+    nvcf_asr_en_function_id: str = "d3fe9151-442b-4204-a70d-5fcc597fd610"
+    nvcf_asr_multi_function_id: str = "b702f636-f60c-4a3d-a6f4-f3568c13bd7d"
     nim_connect_timeout_s: float = 10.0
     nim_ttft_timeout_s: float = 60.0
     nim_stream_idle_timeout_s: float = 300.0

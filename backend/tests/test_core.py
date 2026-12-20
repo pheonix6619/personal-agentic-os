@@ -2464,6 +2464,78 @@ async def test_background_turn_survives_disconnect_and_explicit_cancel(tmp_path:
     release_user_nim_turn("u1")
 
 
+@pytest.mark.asyncio
+async def test_voice_routes_tts_and_stt_proxy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    from app.db import get_db
+
+    settings = make_test_settings(tmp_path, nvidia_key="nvapi-mock-voice")
+    app = create_app(settings)
+    observed_calls: list[str] = []
+
+    class FakeHttpClient:
+        async def post(self, url: str, headers=None, files=None, timeout=None):
+            observed_calls.append(url)
+            if "/audio/synthesize" in url:
+                voice_val = files["voice"][1]
+                if ".Angry" in voice_val:
+                    return httpx.Response(400, json={"detail": "style unsupported"})
+                # Minimal 44-byte RIFF/WAV header + 2 zero PCM bytes
+                wav = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x22\x56\x00\x00\x44\xac\x00\x00\x02\x00\x10\x00data\x02\x00\x00\x00\x00\x00"
+                return httpx.Response(200, content=wav)
+            if "/audio/transcriptions" in url:
+                return httpx.Response(200, json={"text": "Secret test transcription."})
+            return httpx.Response(404)
+
+        async def get(self, url: str, headers=None, timeout=None):
+            return httpx.Response(200, json={"en-US": {"voices": ["Magpie-Multilingual.EN-US.Aria", "Magpie-Multilingual.EN-US.Jason"]}})
+
+        async def aclose(self) -> None:
+            return None
+
+    async with app.router.lifespan_context(app):
+        app.state.http_client = FakeHttpClient()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            boot = await client.post("/api/auth/bootstrap", json={"username": "owner", "password": "StrongPassword123!"})
+            assert boot.status_code == 201
+            h = {"X-CSRF-Token": boot.json()["csrf_token"]}
+
+            # Without user API key -> clean 400
+            no_key = await client.post("/api/voice/tts", json={"text": "Hello", "personality_id": "ultron"}, headers=h)
+            assert no_key.status_code == 400
+
+            # Save user API key (skip live validation via monkeypatch or validate route)
+            from app.security import encrypt_api_key, hash_api_key, mask_api_key
+            uid = boot.json()["user"]["id"]
+            async with get_db(settings.db_path) as conn:
+                raw_k = "nvapi-user-voice-1234"
+                enc = encrypt_api_key(raw_k, uid, settings)
+                await conn.execute(
+                    "INSERT INTO user_api_keys (user_id, provider_id, key_hash, encrypted_key, masked_hint, created_at, updated_at) "
+                    "VALUES (?, 'nvidia_nim', ?, ?, ?, '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z')",
+                    (uid, hash_api_key(raw_k, settings), enc, mask_api_key(raw_k)),
+                )
+                await conn.commit()
+
+            # Ultron falls back cleanly from .Angry -> base Jason voice and returns audio/wav
+            tts_resp = await client.post("/api/voice/tts", json={"text": "Hello there.", "personality_id": "ultron"}, headers=h)
+            assert tts_resp.status_code == 200
+            assert tts_resp.headers["content-type"].startswith("audio/wav")
+            assert tts_resp.content.startswith(b"RIFF")
+
+            # Parakeet ASR transcribes WAV clip cleanly
+            stt_resp = await client.post(
+                "/api/voice/stt",
+                data={"language": "en-US"},
+                files={"file": ("clip.wav", b"RIFF1234WAVE", "audio/wav")},
+                headers=h,
+            )
+            assert stt_resp.status_code == 200
+            assert stt_resp.json()["text"] == "Secret test transcription."
+            assert len(observed_calls) >= 3
+
+
 
 
 

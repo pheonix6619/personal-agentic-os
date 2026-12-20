@@ -7,6 +7,15 @@ Versioning rule:
 ## [Planned / Next Update — 2.1.0]
 - **Characters & Expressive Animations:** Introduce selectable interactive assistant characters/avatars and purposeful UI/character motion & state animations (postponed from `2.0.4`).
 
+## [2.0.10] - 2026-12-20 (`versionCode = 25` · +2 increments)
+1. **NVIDIA NVCF Server-Proxied Voice Intelligence (`voice.py`, `OnDeviceVoiceCoordinator`, `BackendApiClient`):**
+   - Added `/api/voice/voices`, `/api/voice/tts` (NVIDIA Magpie-Multilingual TTS with per-persona voice mapping + base-voice fallback), and `/api/voice/stt` (Parakeet TDT 0.6B v2 for English, Whisper Large-v3 for Telugu/multilingual, automatic cross-fallback) reusing each signed-in user's encrypted `nvapi-` key with zero local model downloads required.
+   - Implemented pipelined sentence-streaming TTS (`speakWithServerTts` prefetching chunk `i + 1` while playing chunk `i` via `AudioTrack`) and continuous RMS-VAD phrase streaming STT (`startServerPhraseListening`) that appends live punctuated transcripts as you speak and flushes cleanly on **Done**.
+   - Fixed Ultron sluggishness and mid-sentence dead air (`0.98x` cadence, removed synthetic `[pause]`/`[slow]` prompt directives from `conversations.py` and `agent.py`).
+2. **Streamlined Offline Backup Catalog & Settings UI (`VoiceModels.kt`, `PreferencesStore`, `SettingsVoiceAndPluginSections.kt`):**
+   - Defaulted both STT and TTS to `Server (NIM)` with `Magpie` cloud voice selector + `Kokoro` offline voice selector per personality.
+   - Removed the 6 redundant downloadable local voice packs (`Silero VAD`, old `Zipformer 2023`, `Moonshine`, `Whisper Tiny/Base`, `Piper`) and kept only the **2 best offline backup models** (`zipformer_en_in_int8` STT + `kokoro_multi_lang_int8` TTS).
+
 ## [2.0.9] - 2026-12-19 (`versionCode = 24` · +1 increment)
 1. **Extended STT Pause Tolerance (`OnDeviceVoiceCoordinator`):**
    - Configured `EndpointConfig` (`rule1=6.0s`, `rule2=3.8s`) on `OnlineRecognizer` (`Streaming Zipformer`) and `EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS = 4500L` / `POSSIBLY_COMPLETE = 4000L` on Android `SpeechRecognizer` so brief pauses while speaking no longer exit mid-sentence.

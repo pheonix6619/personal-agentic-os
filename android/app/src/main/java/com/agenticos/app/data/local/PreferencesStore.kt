@@ -56,15 +56,15 @@ class PreferencesStore @Inject constructor(
         val cachedUserHasKey = booleanPreferencesKey("cached_user_has_key_v1")
         val cachedUserKeyMasked = stringPreferencesKey("cached_user_key_masked_v1")
         val cachedUserKeyPrefix = stringPreferencesKey("cached_user_key_prefix_v1")
-        val voiceSttEngine = stringPreferencesKey("voice_stt_engine_v208")
-        val voiceTtsEngine = stringPreferencesKey("voice_tts_engine_v2")
+        val voiceSttEngine = stringPreferencesKey("voice_stt_engine_v210")
+        val voiceTtsEngine = stringPreferencesKey("voice_tts_engine_v210")
         val voiceLanguage = stringPreferencesKey("voice_language_v2")
         val voiceSpeed = floatPreferencesKey("voice_speed_v2")
         val voiceAutoSpeak = booleanPreferencesKey("voice_auto_speak_v2")
         val voicePreferOfflineSystemStt = booleanPreferencesKey("voice_prefer_offline_sys_stt_v208")
         val voiceSystemName = stringPreferencesKey("voice_system_name_v2")
-        val voiceSttModelId = stringPreferencesKey("voice_stt_model_id_v208")
-        val voiceTtsModelId = stringPreferencesKey("voice_tts_model_id_v2")
+        val voiceSttModelId = stringPreferencesKey("voice_stt_model_id_v210")
+        val voiceTtsModelId = stringPreferencesKey("voice_tts_model_id_v210")
         val voicePersonaProfilesJson = stringPreferencesKey("voice_persona_profiles_v2")
         val notificationPromptShown = booleanPreferencesKey("notif_prompt_shown_v1")
     }
@@ -246,12 +246,12 @@ class PreferencesStore @Inject constructor(
 
     private fun parseVoicePreferences(prefs: Preferences): VoicePreferences = VoicePreferences(
         sttEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceSttEngine].orEmpty()) }
-            .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+            .getOrDefault(VoiceEngineType.SERVER_NIM),
         ttsEngine = runCatching { VoiceEngineType.valueOf(prefs[Keys.voiceTtsEngine].orEmpty()) }
-            .getOrDefault(VoiceEngineType.SYSTEM_ON_DEVICE),
+            .getOrDefault(VoiceEngineType.SERVER_NIM),
         language = runCatching { VoiceLanguage.valueOf(prefs[Keys.voiceLanguage].orEmpty()) }
             .getOrDefault(VoiceLanguage.EN_IN),
-        speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.0f).coerceIn(0.75f, 1.5f),
+        speechSpeed = (prefs[Keys.voiceSpeed] ?: 1.02f).coerceIn(0.75f, 1.5f),
         autoSpeakReplies = prefs[Keys.voiceAutoSpeak] ?: false,
         preferOfflineSystemStt = prefs[Keys.voicePreferOfflineSystemStt] ?: true,
         selectedSystemVoiceName = prefs[Keys.voiceSystemName].orEmpty(),
@@ -267,6 +267,7 @@ class PreferencesStore @Inject constructor(
                 id,
                 JSONObject().apply {
                     put("sid", prof.kokoroSpeakerId)
+                    put("magpie", prof.magpieVoice)
                     put("speed", prof.baseSpeed.toDouble())
                     put("pitch", prof.basePitch.toDouble())
                     put("pause", prof.pauseMultiplier.toDouble())
@@ -285,7 +286,9 @@ class PreferencesStore @Inject constructor(
                 val obj = root.optJSONObject(key) ?: continue
                 result[key] = PersonaVoiceProfile(
                     kokoroSpeakerId = obj.optInt("sid", 26),
-                    baseSpeed = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                    magpieVoice = obj.optString("magpie", "Magpie-Multilingual.EN-US.Aria")
+                        .ifBlank { "Magpie-Multilingual.EN-US.Aria" },
+                    baseSpeed = obj.optDouble("speed", 1.02).toFloat().coerceIn(0.6f, 1.6f),
                     basePitch = obj.optDouble("pitch", 1.0).toFloat().coerceIn(0.6f, 1.6f),
                     pauseMultiplier = obj.optDouble("pause", 1.0).toFloat().coerceIn(0.6f, 2.0f),
                 )

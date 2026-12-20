@@ -776,7 +776,7 @@ async def stream_message(
         "Client Screen Awareness: Output is read on a mobile portrait screen (~360dp wide, dark/light theme). Keep diagram labels short, Markdown tables concise, and SVGs responsive via viewBox.\n"
         "Use standard Markdown and clean LaTeX math ($...$ / $$...$$) for explanations, definitions, lists, and Q&A. "
         "Emit fenced interactive blocks (aos-quiz, aos-blank, aos-form, html, svg, mermaid, aos-chart) only when an interactive widget or diagram clearly improves understanding; never wrap regular text points or summaries in aos-slides.\n"
-        "Voice & TTS Cadence Support: Keep conversational explanations and persona phrasing natural for spoken playback using short clauses, ellipsis pauses (...), *stress* emphasis, and optional prosody tags ([pause 350ms], [slow]...[/slow], [fast]...[/fast], [low]...[/low], [high]...[/high], [stress]...[/stress]) when dramatic pacing fits (never inside code blocks, URLs, tables, or JSON)."
+        "Voice & TTS Cadence Support: Keep conversational explanations and persona phrasing natural for crisp spoken playback using normal sentence punctuation and occasional *emphasis* on key words; avoid long ellipsis stalls or excessive [pause] tags outside deliberate dramatic emphasis (never place voice tags inside code blocks, URLs, tables, or JSON)."
     ]
     if hint_parts:
         base_layers.append("# Active Turn Format Guidance\n" + "\n".join(hint_parts))

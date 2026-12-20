@@ -36,6 +36,44 @@ object SpeechScriptParser {
             .trim()
     }
 
+    /**
+     * Groups clean prose into fluent sentence batches (max ~220 chars) for fast pipelined server TTS
+     * with natural intonation and zero artificial mid-sentence dead air.
+     */
+    fun parseForSentenceStreaming(rawText: String, maxChunkChars: Int = 220): List<String> {
+        if (rawText.isBlank()) return emptyList()
+        val clean = stripMarkupForDisplay(rawText)
+            .replace(CODE_BLOCK_RE, "\nCode block.\n")
+            .replace(Regex("(?m)^#{1,6}\\s+"), "")
+            .replace(Regex("(?m)^[>*\\-+]+\\s+"), "")
+            .replace(Regex("[`_*]"), "")
+            .replace("...", ",")
+            .replace("…", ",")
+            .replace("\r\n", "\n")
+            .trim()
+        if (clean.isBlank()) return emptyList()
+
+        val sentences = Regex("[^.!?\\n]+[.!?]?")
+            .findAll(clean)
+            .map { it.value.replace(Regex("\\s+"), " ").trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+        if (sentences.isEmpty()) return listOf(clean)
+
+        val batches = mutableListOf<String>()
+        val buf = StringBuilder()
+        for (s in sentences) {
+            if (buf.isNotEmpty() && buf.length + 1 + s.length > maxChunkChars) {
+                batches += buf.toString().trim()
+                buf.clear()
+            }
+            if (buf.isNotEmpty()) buf.append(' ')
+            buf.append(s)
+        }
+        if (buf.isNotEmpty()) batches += buf.toString().trim()
+        return batches
+    }
+
     fun parse(rawText: String, profile: PersonaVoiceProfile = PersonaVoiceProfile()): List<TtsSpeechChunk> {
         if (rawText.isBlank()) return emptyList()
         val normalized = rawText
@@ -148,13 +186,13 @@ object SpeechScriptParser {
                 if (spoken.isEmpty()) return@forEachIndexed
 
                 val basePause = when {
-                    rawSeg.endsWith("...") || rawSeg.endsWith("…") || rawSeg.endsWith("—") -> 340L
-                    rawSeg.endsWith(".") || rawSeg.endsWith("!") || rawSeg.endsWith("?") -> 210L
-                    rawSeg.endsWith(";") || rawSeg.endsWith(":") -> 150L
-                    else -> 80L
+                    rawSeg.endsWith("...") || rawSeg.endsWith("…") || rawSeg.endsWith("—") -> 180L
+                    rawSeg.endsWith(".") || rawSeg.endsWith("!") || rawSeg.endsWith("?") -> 140L
+                    rawSeg.endsWith(";") || rawSeg.endsWith(":") -> 100L
+                    else -> 50L
                 }
-                val paraExtra = if (tIdx == tokens.lastIndex && pIdx < paragraphs.lastIndex) 160L else 0L
-                val finalPause = ((basePause + paraExtra) * pauseScale).roundToLong().coerceIn(50L, 1200L)
+                val paraExtra = if (tIdx == tokens.lastIndex && pIdx < paragraphs.lastIndex) 90L else 0L
+                val finalPause = ((basePause + paraExtra) * pauseScale).roundToLong().coerceIn(40L, 420L)
 
                 val effectiveRate = if (isEmphasis) (rateMul * 0.92f) else rateMul
                 out += TtsSpeechChunk(

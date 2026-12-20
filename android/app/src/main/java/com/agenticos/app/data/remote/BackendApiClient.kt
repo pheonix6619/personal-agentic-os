@@ -87,6 +87,43 @@ class BackendApiClient @Inject constructor(
             }
         }
 
+    suspend fun postJsonForBytes(path: String, bodyJson: String): ByteArray =
+        withContext(Dispatchers.IO) {
+            val url = "${baseUrl()}$path"
+            val req = Request.Builder()
+                .url(url)
+                .post(bodyJson.toRequestBody(jsonMedia))
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw ApiHttpException(resp.code, parseError(resp.body?.string().orEmpty(), resp.code))
+                }
+                resp.body?.bytes() ?: ByteArray(0)
+            }
+        }
+
+    suspend fun uploadAudioForStt(wavBytes: ByteArray, language: String): ServerSttResponseDto =
+        withContext(Dispatchers.IO) {
+            val url = "${baseUrl()}/api/voice/stt"
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("language", language)
+                .addFormDataPart(
+                    "file",
+                    "speech.wav",
+                    wavBytes.toRequestBody("audio/wav".toMediaType()),
+                )
+                .build()
+            val req = Request.Builder().url(url).post(body).build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw ApiHttpException(resp.code, parseError(raw, resp.code))
+                }
+                json.decodeFromString(ServerSttResponseDto.serializer(), raw)
+            }
+        }
+
     suspend fun downloadBytes(relativeOrFullUrl: String): Pair<ByteArray, String?> =
         withContext(Dispatchers.IO) {
             val url = if (relativeOrFullUrl.startsWith("http")) relativeOrFullUrl else "${baseUrl()}$relativeOrFullUrl"

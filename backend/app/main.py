@@ -16,7 +16,7 @@ from .cleanup import cleanup_expired_files
 from .config import Settings, get_settings, validate_runtime_security
 from .db import init_db
 from .models_registry import probe_next_stale_model, seed_default_models
-from .routes import auth, conversations, extensions, files, health, memory, models, ota, personas, tasks, workspace
+from .routes import auth, conversations, extensions, files, health, memory, models, ota, personas, tasks, voice, workspace
 from .security import limiter
 
 logger = logging.getLogger("agenticos")
@@ -110,6 +110,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app.include_router(extensions.router)
     app.include_router(personas.router)
     app.include_router(ota.router)
+    app.include_router(voice.router)
 
     if settings.static_dir and Path(settings.static_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(settings.static_dir), html=True), name="spa")

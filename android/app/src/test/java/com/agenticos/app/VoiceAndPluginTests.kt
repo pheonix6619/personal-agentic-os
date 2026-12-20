@@ -23,7 +23,7 @@ class VoiceAndPluginTests {
     @Test
     fun voiceModelCatalogIntegrityAndLicenses() {
         val models = VoiceModelCatalog.models
-        assertTrue(models.size >= 5)
+        assertEquals(2, models.size)
         assertEquals(models.size, models.map { it.id }.distinct().size)
         models.forEach { spec ->
             assertTrue("Expected positive sizeMb for ${spec.id}", spec.sizeMb > 0)
@@ -34,28 +34,35 @@ class VoiceAndPluginTests {
             spec.archiveUrl?.let { assertTrue(it.startsWith("https://")) }
             spec.files.forEach { assertTrue(it.url.startsWith("https://")) }
         }
-        assertTrue(models.any { it.kind == VoiceModelKind.VAD })
-        assertTrue(models.any { it.kind == VoiceModelKind.STT && it.id == "zipformer_en_2023_int8" })
-        assertTrue(models.any { it.kind == VoiceModelKind.STT && it.id == "whisper_base_en_int8" })
-        assertTrue(models.any { it.kind == VoiceModelKind.TTS && it.arch == VoiceModelArch.KOKORO })
+        assertTrue(models.any { it.kind == VoiceModelKind.STT && it.id == "zipformer_en_in_int8" })
+        assertTrue(models.any { it.kind == VoiceModelKind.TTS && it.id == "kokoro_multi_lang_int8" && it.arch == VoiceModelArch.KOKORO })
     }
 
     @Test
     fun speechScriptParserHandlesPausesProsodyAndPersonaVoices() {
         val ultronProfile = BuiltInPersonaVoices.forPersonality("ultron")
-        assertTrue(ultronProfile.baseSpeed < 0.90f)
-        assertTrue(ultronProfile.pauseMultiplier > 1.2f)
+        assertTrue(ultronProfile.baseSpeed in 0.95f..1.02f)
+        assertEquals(1.0f, ultronProfile.pauseMultiplier, 0.01f)
         assertEquals(17, ultronProfile.kokoroSpeakerId)
+        assertEquals("Magpie-Multilingual.EN-US.Jason.Angry", ultronProfile.magpieVoice)
 
         val chunks = SpeechScriptParser.parse(
             "Well... [slow]elementary pocket math.[/slow] [pause 500ms] [stress]Listen[/stress] [pause] *carefully.*\n\nNew paragraph!",
             ultronProfile,
         )
         assertTrue(chunks.size >= 4)
-        assertTrue(chunks[0].pauseAfterMs >= 300L)
+        assertTrue(chunks.all { it.pauseAfterMs <= 420L || it.pauseAfterMs >= 500L })
         assertTrue(chunks.any { it.rateMultiplier < 0.85f && it.text.contains("elementary") })
         assertTrue(chunks.any { it.pauseAfterMs >= 500L })
         assertTrue(chunks.any { it.pitchMultiplier > 1.0f && it.text.contains("Listen") })
+
+        val batches = SpeechScriptParser.parseForSentenceStreaming(
+            "### Title\nFirst crisp sentence. Second sentence [pause 400ms] flows seamlessly! Third very short sentence.",
+            maxChunkChars = 55,
+        )
+        assertTrue(batches.size >= 2)
+        assertFalse(batches.joinToString(" ").contains("[pause"))
+        assertFalse(batches.joinToString(" ").contains("###"))
 
         val display = SpeechScriptParser.stripMarkupForDisplay(
             "Wait [pause 400ms] [slow]one second[/slow] and [stress]focus[/stress]."
@@ -98,8 +105,10 @@ class VoiceAndPluginTests {
         assertTrue(DevicePluginId.LOCAL_NOTIFICATIONS.requiresConfirmation)
 
         val prefs = VoicePreferences()
-        assertEquals(VoiceEngineType.SYSTEM_ON_DEVICE, prefs.sttEngine)
-        assertEquals(VoiceEngineType.SYSTEM_ON_DEVICE, prefs.ttsEngine)
+        assertEquals(VoiceEngineType.SERVER_NIM, prefs.sttEngine)
+        assertEquals(VoiceEngineType.SERVER_NIM, prefs.ttsEngine)
+        assertEquals("zipformer_en_in_int8", prefs.activeSttModelId)
+        assertEquals("kokoro_multi_lang_int8", prefs.activeTtsModelId)
         assertEquals(VoiceLanguage.EN_IN, prefs.language)
         assertFalse(prefs.autoSpeakReplies)
 

@@ -101,6 +101,11 @@ fun SettingsVoiceContent(
             }
         }
     }
+    Text(
+        text = "Server (NIM) uses your NVIDIA key for instant Parakeet/Whisper STT and expressive Magpie voices.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 
     Text(stringResource(R.string.label_voice_language), style = MaterialTheme.typography.titleSmall)
     FlowRow(
@@ -227,7 +232,7 @@ fun SettingsVoiceContent(
         Text("Open Android System TTS Settings")
     }
 
-    // Per-personality Voice Profile configurator (Kokoro speaker + cadence/pitch/pauses)
+    // Per-personality Voice Profile configurator (Magpie Cloud voice + Kokoro offline backup + cadence/pitch/pauses)
     val personalities = state.personalityConfig.personalities
     var selectedVoicePersonaId by remember(state.personalityConfig.activePersonalityId, personalities) {
         mutableStateOf(
@@ -238,15 +243,19 @@ fun SettingsVoiceContent(
     }
     val personaProfile = vp.effectiveProfileFor(selectedVoicePersonaId)
     val hasVoiceOverride = vp.personaVoiceOverrides.containsKey(selectedVoicePersonaId)
+    var expandedMagpieVoices by remember { mutableStateOf(false) }
     var expandedSpeakers by remember { mutableStateOf(false) }
+    val selectedMagpieLabel = BuiltInPersonaVoices.magpieVoices
+        .firstOrNull { it.first == personaProfile.magpieVoice }?.second
+        ?: personaProfile.magpieVoice.substringAfterLast(".")
     val selectedSpeakerName = BuiltInPersonaVoices.kokoroSpeakers
         .firstOrNull { it.first == personaProfile.kokoroSpeakerId }?.second
         ?: "Speaker #${personaProfile.kokoroSpeakerId}"
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Text("Personality Voices & Expressive Pauses", style = MaterialTheme.typography.titleSmall)
+    Text("Personality Voices & Cadence", style = MaterialTheme.typography.titleSmall)
     Text(
-        text = "Supports natural pauses (... , — , paragraphs) & tags: [pause 500ms], [slow]...[/slow], [fast]...[/fast], [low]...[/low], *emphasis*.",
+        text = "Cloud NIM streams natural Magpie voices sentence-by-sentence with distinct persona tones. Offline Kokoro runs locally as backup.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -276,10 +285,37 @@ fun SettingsVoiceContent(
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
+                    onClick = { expandedMagpieVoices = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Cloud Voice (Magpie): $selectedMagpieLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DropdownMenu(
+                    expanded = expandedMagpieVoices,
+                    onDismissRequest = { expandedMagpieVoices = false },
+                ) {
+                    BuiltInPersonaVoices.magpieVoices.forEach { (voiceId, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                expandedMagpieVoices = false
+                                onEvent(
+                                    SettingsUiEvent.UpdatePersonaVoiceProfile(
+                                        selectedVoicePersonaId,
+                                        personaProfile.copy(magpieVoice = voiceId),
+                                    )
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
                     onClick = { expandedSpeakers = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Kokoro Voice: $selectedSpeakerName", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Offline Kokoro Voice: $selectedSpeakerName", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 DropdownMenu(
                     expanded = expandedSpeakers,
@@ -334,7 +370,7 @@ fun SettingsVoiceContent(
                 valueRange = 0.70f..1.30f,
             )
             Text(
-                text = "Dramatic Pause Scale: ${String.format(Locale.US, "%.2fx", personaProfile.pauseMultiplier)}",
+                text = "Sentence Pause Scale: ${String.format(Locale.US, "%.2fx", personaProfile.pauseMultiplier)}",
                 style = MaterialTheme.typography.bodySmall,
             )
             Slider(
@@ -343,11 +379,11 @@ fun SettingsVoiceContent(
                     onEvent(
                         SettingsUiEvent.UpdatePersonaVoiceProfile(
                             selectedVoicePersonaId,
-                            personaProfile.copy(pauseMultiplier = next.coerceIn(0.75f, 1.60f)),
+                            personaProfile.copy(pauseMultiplier = next.coerceIn(0.75f, 1.35f)),
                         )
                     )
                 },
-                valueRange = 0.75f..1.60f,
+                valueRange = 0.75f..1.35f,
             )
             if (hasVoiceOverride) {
                 TextButton(
@@ -363,7 +399,7 @@ fun SettingsVoiceContent(
 
     Text(stringResource(R.string.section_offline_voice_models), style = MaterialTheme.typography.titleSmall)
     Text(
-        text = "Models are stored outside the app database and unloaded automatically after 60s idle. System On-Device works with zero extra downloads; Sherpa-ONNX models work 100% offline once downloaded.",
+        text = "Only the 2 best offline backup models (Indian English STT + Kokoro Multi-Voice TTS) are kept here. Server (NIM) requires zero downloads.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
